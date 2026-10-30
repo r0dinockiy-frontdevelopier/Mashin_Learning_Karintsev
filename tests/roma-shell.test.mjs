@@ -32,6 +32,10 @@ test('RomaAI shell keeps the local chat alive behind four workspace views', asyn
 
   assert.match(main, /activeWorkspace.*'chat'/s)
   assert.match(main, /RomaShell/)
+  assert.match(main, /RomaVoiceWorkspace/)
+  assert.match(main, /RomaFotoWorkspace/)
+  assert.match(main, /Settings/)
+  assert.doesNotMatch(main, /openInBrowser/)
   assert.match(shell, /RomaAI/)
   assert.match(workspaces, /Chat/)
   assert.match(workspaces, /Voice/)
