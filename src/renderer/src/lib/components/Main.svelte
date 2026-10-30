@@ -6,6 +6,7 @@
   import Settings from './Main/Settings.svelte'
   import RomaShell from './RomaShell.svelte'
   import RomaFotoWorkspace from './RomaFotoWorkspace.svelte'
+  import RomaVoiceWorkspace from './RomaVoiceWorkspace.svelte'
   import type { RomaWorkspace } from '../roma/workspaces'
 
   let visible = $state(false)
@@ -35,13 +36,7 @@
     </div>
 
     {#if activeWorkspace === 'voice'}
-      <section class="flex h-full items-center justify-center bg-[#01031d] px-8 text-center" data-roma-workspace="voice" in:fade={{ duration: 140 }}>
-        <div>
-          <p class="text-sm uppercase tracking-[0.28em] text-[#7fc3ff]">RomaAI</p>
-          <h1 class="mt-3 text-4xl font-semibold">Voice</h1>
-          <p class="mt-3 text-white/60">Голосовой режим готовится…</p>
-        </div>
-      </section>
+      <RomaVoiceWorkspace />
     {:else if activeWorkspace === 'foto'}
       <RomaFotoWorkspace />
     {:else if activeWorkspace === 'settings'}

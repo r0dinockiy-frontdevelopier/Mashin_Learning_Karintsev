@@ -1,0 +1,400 @@
+<script lang="ts">
+  import { onDestroy, onMount } from 'svelte'
+  import { requestVoiceTurn } from '../roma/voice-turn-bridge'
+
+  type Voice = { id: string; name: string; durationSeconds?: number }
+  type F5State = { ready?: boolean; installed?: boolean; device?: string; error?: string }
+  type VoicePhase = 'ready' | 'listening' | 'thinking' | 'speaking' | 'error'
+
+  const SILENCE_THRESHOLD = 0.018
+  const SILENCE_DURATION_MS = 1200
+  const MIN_SPEECH_DURATION_MS = 350
+
+  let phase = $state<VoicePhase>('ready')
+  let message = $state('Нажмите на круг и задайте вопрос голосом.')
+  let level = $state(0)
+  let f5State = $state<F5State>({})
+  let voices = $state<Voice[]>([])
+  let voiceId = $state<string | null>(null)
+  let settingsOpen = $state(false)
+  let sampleFile = $state<File | null>(null)
+  let consent = $state(false)
+  let installing = $state(false)
+  let uploading = $state(false)
+
+  let stream: MediaStream | null = null
+  let recorder: MediaRecorder | null = null
+  let inputContext: AudioContext | null = null
+  let inputAnalyser: AnalyserNode | null = null
+  let outputContext: AudioContext | null = null
+  let outputAnalyser: AnalyserNode | null = null
+  let activeAudio: HTMLAudioElement | null = null
+  let activeAudioUrl: string | null = null
+  let frame: number | null = null
+  let chunks: Blob[] = []
+  let heardSpeechAt = 0
+  let silenceStartedAt = 0
+  let finishing = false
+
+  const setPhase = (next: VoicePhase, nextMessage: string) => {
+    phase = next
+    message = nextMessage
+  }
+
+  const stopLevelMonitor = () => {
+    if (frame !== null) cancelAnimationFrame(frame)
+    frame = null
+    level = 0
+  }
+
+  const stopInput = () => {
+    stopLevelMonitor()
+    if (recorder?.state === 'recording') {
+      recorder.onstop = null
+      recorder.stop()
+    }
+    recorder = null
+    stream?.getTracks().forEach((track) => track.stop())
+    stream = null
+    inputContext?.close().catch(() => {})
+    inputContext = null
+    inputAnalyser = null
+    heardSpeechAt = 0
+    silenceStartedAt = 0
+  }
+
+  const stopOutput = () => {
+    activeAudio?.pause()
+    activeAudio = null
+    if (activeAudioUrl) URL.revokeObjectURL(activeAudioUrl)
+    activeAudioUrl = null
+    outputContext?.close().catch(() => {})
+    outputContext = null
+    outputAnalyser = null
+    stopLevelMonitor()
+  }
+
+  const readLevel = (analyser: AnalyserNode) => {
+    const samples = new Uint8Array(analyser.fftSize)
+    analyser.getByteTimeDomainData(samples)
+    return Math.sqrt(samples.reduce((sum, sample) => sum + ((sample - 128) / 128) ** 2, 0) / samples.length)
+  }
+
+  const monitorInput = () => {
+    if (!inputAnalyser || phase !== 'listening' || finishing) return
+    const nextLevel = readLevel(inputAnalyser)
+    level = Math.min(1, nextLevel * 9)
+    const now = performance.now()
+
+    if (nextLevel >= SILENCE_THRESHOLD) {
+      if (!heardSpeechAt) heardSpeechAt = now
+      silenceStartedAt = 0
+    } else if (heardSpeechAt && now - heardSpeechAt >= MIN_SPEECH_DURATION_MS) {
+      if (!silenceStartedAt) silenceStartedAt = now
+      if (now - silenceStartedAt >= SILENCE_DURATION_MS) {
+        void finishRecording()
+        return
+      }
+    }
+
+    frame = requestAnimationFrame(monitorInput)
+  }
+
+  const monitorOutput = () => {
+    if (!outputAnalyser || phase !== 'speaking') return
+    level = Math.min(1, readLevel(outputAnalyser) * 9)
+    frame = requestAnimationFrame(monitorOutput)
+  }
+
+  const recorderBlob = () => new Promise<Blob>((resolve) => {
+    const currentRecorder = recorder
+    if (!currentRecorder || currentRecorder.state === 'inactive') {
+      resolve(new Blob())
+      return
+    }
+    currentRecorder.onstop = () => resolve(new Blob(chunks, { type: currentRecorder.mimeType || 'audio/webm' }))
+    currentRecorder.stop()
+  })
+
+  const refreshVoices = async () => {
+    try {
+      f5State = await window.electronAPI.getF5Status?.() ?? { ready: false }
+      const settings = await window.electronAPI.getF5Settings?.()
+      const result = await window.electronAPI.getF5Voices?.()
+      voiceId = settings?.voiceId ?? null
+      voices = result?.voices ?? []
+    } catch {
+      f5State = { ready: false, error: 'Личный голос пока недоступен.' }
+      voices = []
+      voiceId = null
+    }
+  }
+
+  const installF5 = async () => {
+    installing = true
+    message = 'Подготавливаю локальный голосовой модуль…'
+    try {
+      f5State = await window.electronAPI.installF5?.() ?? { ready: false }
+      await refreshVoices()
+      message = f5State.ready ? 'Личный голос готов. Добавьте образец, если хотите.' : f5State.error ?? 'Не удалось подготовить личный голос.'
+    } finally {
+      installing = false
+    }
+  }
+
+  const chooseVoice = async (nextVoiceId: string | null) => {
+    const result = await window.electronAPI.setF5Voice?.(nextVoiceId)
+    if (result?.error) {
+      message = result.error
+      return
+    }
+    voiceId = result?.voiceId ?? nextVoiceId
+  }
+
+  const uploadSample = async () => {
+    if (!sampleFile || !consent) {
+      message = 'Выберите образец и подтвердите согласие на его локальное использование.'
+      return
+    }
+    uploading = true
+    try {
+      const result = await window.electronAPI.uploadF5Voice?.(
+        await sampleFile.arrayBuffer(),
+        sampleFile.name,
+        ''
+      )
+      if (result?.error || !result?.voice?.id) {
+        message = result?.error ?? 'Не удалось сохранить образец голоса.'
+        return
+      }
+      sampleFile = null
+      consent = false
+      await chooseVoice(result.voice.id)
+      await refreshVoices()
+      message = 'Личный голос сохранён и выбран для ответов.'
+    } finally {
+      uploading = false
+    }
+  }
+
+  const deleteVoice = async (id: string) => {
+    const result = await window.electronAPI.deleteF5Voice?.(id)
+    if (result?.error) message = result.error
+    if (voiceId === id) await chooseVoice(null)
+    await refreshVoices()
+  }
+
+  const playAudio = async (blob: Blob) => {
+    stopOutput()
+    activeAudioUrl = URL.createObjectURL(blob)
+    const audio = new Audio(activeAudioUrl)
+    activeAudio = audio
+    outputContext = new AudioContext()
+    outputAnalyser = outputContext.createAnalyser()
+    outputAnalyser.fftSize = 1024
+    const source = outputContext.createMediaElementSource(audio)
+    source.connect(outputAnalyser)
+    outputAnalyser.connect(outputContext.destination)
+
+    await outputContext.resume()
+    await new Promise<void>((resolve, reject) => {
+      audio.onended = () => resolve()
+      audio.onerror = () => reject(new Error('Не удалось воспроизвести голосовой ответ.'))
+      void audio.play().catch(() => reject(new Error('Не удалось включить голосовой ответ.')))
+      monitorOutput()
+    })
+  }
+
+  const speak = async (text: string) => {
+    setPhase('speaking', 'Отвечаю голосом…')
+    try {
+      if (voiceId) {
+        const result = await window.electronAPI.f5Speak?.(text, voiceId)
+        if (result?.audioBase64) {
+          const bytes = Uint8Array.from(atob(result.audioBase64), (character) => character.charCodeAt(0))
+          await playAudio(new Blob([bytes], { type: result.mimeType ?? 'audio/wav' }))
+          return
+        }
+      }
+
+      const response = await fetch('http://127.0.0.1:8091/speak', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ text })
+      })
+      if (!response.ok) throw new Error('Не удалось подготовить голосовой ответ.')
+      await playAudio(await response.blob())
+    } catch (error) {
+      throw new Error(error instanceof Error ? error.message : 'Не удалось воспроизвести голосовой ответ.')
+    } finally {
+      stopOutput()
+    }
+  }
+
+  const finishRecording = async () => {
+    if (finishing || !recorder) return
+    finishing = true
+    stopLevelMonitor()
+    const audio = await recorderBlob()
+    recorder = null
+    stream?.getTracks().forEach((track) => track.stop())
+    stream = null
+    inputContext?.close().catch(() => {})
+    inputContext = null
+    inputAnalyser = null
+
+    if (audio.size < 4096) {
+      finishing = false
+      setPhase('ready', 'Я не услышал речь. Нажмите круг и попробуйте ещё раз.')
+      return
+    }
+
+    try {
+      setPhase('thinking', 'Обрабатываю запрос…')
+      const transcript = await window.electronAPI.transcribeVoice?.(
+        await audio.arrayBuffer(),
+        undefined,
+        audio.type.split(';', 1)[0]
+      )
+      const text = transcript?.text?.trim()
+      if (!text) throw new Error('Пустой ответ распознавания.')
+      const answer = await requestVoiceTurn(text)
+      await speak(answer.text)
+      setPhase('ready', 'Нажмите на круг, чтобы продолжить разговор.')
+    } catch (error) {
+      setPhase('error', error instanceof Error ? error.message : 'Не удалось обработать голосовой запрос.')
+    } finally {
+      finishing = false
+    }
+  }
+
+  const startRecording = async () => {
+    stopOutput()
+    if (phase === 'listening') {
+      await finishRecording()
+      return
+    }
+
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      inputContext = new AudioContext()
+      inputAnalyser = inputContext.createAnalyser()
+      inputAnalyser.fftSize = 1024
+      inputContext.createMediaStreamSource(stream).connect(inputAnalyser)
+      chunks = []
+      recorder = new MediaRecorder(stream, {
+        mimeType: MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : 'audio/webm'
+      })
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) chunks.push(event.data)
+      }
+      recorder.start(250)
+      heardSpeechAt = 0
+      silenceStartedAt = 0
+      setPhase('listening', 'Слушаю… Нажмите круг ещё раз, чтобы закончить.')
+      monitorInput()
+    } catch {
+      stopInput()
+      setPhase('error', 'Микрофон недоступен. Разрешите доступ и попробуйте ещё раз.')
+    }
+  }
+
+  onMount(() => {
+    void refreshVoices()
+  })
+
+  onDestroy(() => {
+    stopInput()
+    stopOutput()
+  })
+</script>
+
+<section class="relative h-full overflow-y-auto bg-[#01031d] px-6 py-8 text-white" data-roma-workspace="voice" data-voice-phase={phase}>
+  <div class="mx-auto flex min-h-full max-w-3xl flex-col items-center justify-center py-10 text-center">
+    <p class="text-sm uppercase tracking-[0.28em] text-[#7fc3ff]">RomaAI</p>
+    <h1 class="mt-3 text-4xl font-semibold">Voice</h1>
+    <p class="mt-3 max-w-lg text-white/60">Живой разговор с локальной моделью: распознанный текст и ответ остаются вне экрана.</p>
+
+    <button
+      class:voice-orb-active={phase === 'listening' || phase === 'speaking'}
+      class="voice-orb mt-12 grid h-56 w-56 place-items-center rounded-full border border-[#89c2ff]/70 bg-gradient-to-br from-[#2969d6] via-[#4c167e] to-[#18032f] shadow-[0_0_80px_rgba(78,131,255,0.32)] transition"
+      style={`--voice-level: ${Math.max(0.02, level)}`}
+      onclick={startRecording}
+      aria-label={phase === 'listening' ? 'Остановить запись' : 'Начать голосовой разговор'}
+      disabled={phase === 'thinking' || phase === 'speaking'}
+    >
+      <span class="text-5xl" aria-hidden="true">{phase === 'listening' ? '◼' : phase === 'speaking' ? '◌' : '◉'}</span>
+    </button>
+
+    <p class="mt-8 rounded-full border border-[#5a97ed]/35 bg-[#091f4d] px-5 py-3 text-sm text-[#e2f0ff]" aria-live="polite">{message}</p>
+
+    <button class="mt-8 rounded-2xl border border-[#639de9]/55 bg-[#09245a] px-5 py-3 text-sm font-medium text-white transition hover:bg-[#133a83]" onclick={() => (settingsOpen = !settingsOpen)}>
+      {settingsOpen ? 'Скрыть настройки голоса' : 'Настроить личный голос'}
+    </button>
+
+    {#if settingsOpen}
+      <section class="mt-5 w-full rounded-[28px] border border-[#5a97ed]/35 bg-[#081a44] p-5 text-left" aria-label="Настройки личного голоса">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 class="text-xl font-semibold">Мой голос</h2>
+            <p class="mt-1 text-sm text-white/60">Образцы и синтез хранятся и работают только на этом компьютере.</p>
+          </div>
+          {#if !f5State.ready}
+            <button class="rounded-xl bg-[#1767dd] px-4 py-2 text-sm font-semibold disabled:opacity-50" onclick={installF5} disabled={installing}>
+              {installing ? 'Подготавливаю…' : 'Подготовить F5-TTS'}
+            </button>
+          {/if}
+        </div>
+
+        {#if f5State.ready}
+          <div class="mt-5 grid gap-3 sm:grid-cols-2">
+            <button class="rounded-2xl border p-4 text-left {voiceId === null ? 'border-[#7fc3ff] bg-[#123974]' : 'border-[#5a97ed]/30 bg-[#071a42]'}" onclick={() => chooseVoice(null)}>
+              <strong>Piper</strong>
+              <span class="mt-1 block text-sm text-white/60">Стандартный локальный голос</span>
+            </button>
+            {#each voices as voice}
+              <div class="rounded-2xl border border-[#5a97ed]/30 bg-[#071a42] p-4">
+                <button class="w-full text-left" onclick={() => chooseVoice(voice.id)}>
+                  <strong>{voice.name}</strong>
+                  <span class="mt-1 block text-sm text-white/60">{voice.durationSeconds ?? 0} сек. · {voiceId === voice.id ? 'Выбрано' : 'Выбрать'}</span>
+                </button>
+                <button class="mt-3 text-sm text-[#ffb8cb]" onclick={() => deleteVoice(voice.id)}>Удалить</button>
+              </div>
+            {/each}
+          </div>
+
+          <div class="mt-5 rounded-2xl border border-dashed border-[#639de9]/55 bg-[#25064e]/60 p-4">
+            <h3 class="font-semibold">Добавить голос</h3>
+            <p class="mt-1 text-sm text-white/60">Выберите чистую запись речи на 5–30 секунд.</p>
+            <input class="mt-4 block w-full text-sm" type="file" accept="audio/wav,audio/mpeg,audio/flac,audio/ogg" onchange={(event) => (sampleFile = (event.currentTarget as HTMLInputElement).files?.item(0) ?? null)} />
+            <label class="mt-4 flex gap-3 text-sm text-white/80">
+              <input bind:checked={consent} type="checkbox" />
+              <span>Подтверждаю согласие человека на локальное использование этого образца голоса.</span>
+            </label>
+            <button class="mt-4 rounded-xl bg-[#1767dd] px-4 py-2 text-sm font-semibold disabled:opacity-50" onclick={uploadSample} disabled={!sampleFile || !consent || uploading}>
+              {uploading ? 'Сохраняю…' : 'Сохранить образец'}
+            </button>
+          </div>
+        {:else}
+          <p class="mt-5 text-sm text-white/60">{f5State.error ?? 'Пока используется Piper. Личный голос можно подключить после подготовки F5-TTS.'}</p>
+        {/if}
+      </section>
+    {/if}
+  </div>
+</section>
+
+<style>
+  .voice-orb {
+    transform: scale(calc(1 + var(--voice-level) * 0.16));
+  }
+
+  .voice-orb-active {
+    animation: pulse 1.3s ease-in-out infinite;
+  }
+
+  @keyframes pulse {
+    50% {
+      box-shadow: 0 0 115px rgba(110, 171, 255, 0.72);
+    }
+  }
+</style>

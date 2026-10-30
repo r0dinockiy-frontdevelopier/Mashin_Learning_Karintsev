@@ -11,6 +11,7 @@
     getContentModeClass,
     shouldApplyLocalBlueTheme
   } from '../../../browser-first.mjs'
+  import { bindVoiceTurnWebview, resolveVoiceTurn } from '../../../roma/voice-turn-bridge'
 
   interface Props {
     sidebarOpen: boolean
@@ -128,6 +129,17 @@
   onMount(async () => {
     // Fetch the content preload path once
     contentPreloadPath = await window.electronAPI.getContentPreloadPath()
+
+    const unbindVoiceTurn = bindVoiceTurnWebview((request) => {
+      const webview = document.querySelector(
+        `webview[partition="persist:connection-${activeConnectionId}"]`
+      ) as any
+      if (!webview?.send || view !== 'connected' || webviewLoading.get(activeConnectionId)) {
+        resolveVoiceTurn({ requestId: request.requestId, error: 'Чат ещё загружается. Повторите попытку.' })
+        return
+      }
+      webview.send('desktop:event', { type: 'roma:voice-turn', data: request })
+    })
 
     const observer = new MutationObserver(() => {
       const container = document.querySelector('.content-webview-container')
@@ -287,6 +299,11 @@
               return
             }
 
+            if (payload.type === 'roma:voice-turn-result') {
+              resolveVoiceTurn(payload.data)
+              return
+            }
+
             if (payload.type === 'theme:update') {
               const webuiTheme = payload.data?.theme ?? 'system'
 
@@ -322,7 +339,10 @@
       observer.observe(target, { childList: true, subtree: true })
     }
 
-    return () => observer.disconnect()
+    return () => {
+      observer.disconnect()
+      unbindVoiceTurn()
+    }
   })
 </script>
 

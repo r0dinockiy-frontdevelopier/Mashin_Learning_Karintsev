@@ -708,11 +708,39 @@ const submitVoicePrompt = async (text: string) => {
   }
 
   const answer = await response
-  if (!voiceConversationActive || !answer) return
+  if (!voiceConversationActive || !answer) return answer
 
   setVoiceConversationPhase('speaking')
   await requestDesktopSpeech(answer.text)
+  return answer
 }
+
+const runRomaVoiceTurn = async (data: { requestId?: string; text?: string }) => {
+  if (!data?.requestId || !data.text?.trim()) return
+
+  try {
+    const answer = await submitVoicePrompt(data.text)
+    if (!answer?.text?.trim()) {
+      throw new Error('Модель не вернула ответ. Повторите попытку.')
+    }
+    ipcRenderer.sendToHost('webview:event', {
+      type: 'roma:voice-turn-result',
+      data: { requestId: data.requestId, text: answer.text }
+    })
+  } catch (error) {
+    ipcRenderer.sendToHost('webview:event', {
+      type: 'roma:voice-turn-result',
+      data: {
+        requestId: data.requestId,
+        error: error instanceof Error ? error.message : 'Не удалось отправить голосовой запрос.'
+      }
+    })
+  }
+}
+
+eventCallbacks.push((data) => {
+  if (data?.type === 'roma:voice-turn') void runRomaVoiceTurn(data.data)
+})
 
 const waitForAssistantResponse = () => {
   const existing = new Set(
