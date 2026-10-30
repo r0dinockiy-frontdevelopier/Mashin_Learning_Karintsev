@@ -20,3 +20,25 @@ test('RomaAI voice bridge sends bounded request and reply events', async () => {
   assert.match(source, /roma:voice-turn-result/)
   assert.match(source, /180_000/)
 })
+
+test('RomaAI shell keeps the local chat alive behind four workspace views', async () => {
+  const [main, shell, workspaces, connections, content] = await Promise.all([
+    readOrEmpty(new URL('../src/renderer/src/lib/components/Main.svelte', import.meta.url)),
+    readOrEmpty(new URL('../src/renderer/src/lib/components/RomaShell.svelte', import.meta.url)),
+    readOrEmpty(new URL('../src/renderer/src/lib/roma/workspaces.ts', import.meta.url)),
+    readOrEmpty(new URL('../src/renderer/src/lib/components/Main/Connections.svelte', import.meta.url)),
+    readOrEmpty(new URL('../src/renderer/src/lib/components/Main/Connections/Content.svelte', import.meta.url))
+  ])
+
+  assert.match(main, /activeWorkspace.*'chat'/s)
+  assert.match(main, /RomaShell/)
+  assert.match(shell, /RomaAI/)
+  assert.match(workspaces, /Chat/)
+  assert.match(workspaces, /Voice/)
+  assert.match(workspaces, /Foto/)
+  assert.match(shell, /Settings/)
+  assert.match(connections, /isChatWorkspace/)
+  assert.match(content, /isChatWorkspace/)
+  assert.doesNotMatch(content, /openVision\?\./)
+  assert.doesNotMatch(content, /openVoiceStudio\?\./)
+})

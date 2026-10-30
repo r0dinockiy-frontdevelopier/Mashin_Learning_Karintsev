@@ -13,6 +13,7 @@
     onOpenSettings: () => void
     sidebarOpen: boolean
     browserFirst: boolean
+    isChatWorkspace: boolean
     activeConnectionName?: string
   }
 
@@ -20,6 +21,7 @@
     onOpenSettings,
     sidebarOpen,
     browserFirst,
+    isChatWorkspace,
     activeConnectionName = $bindable('')
   }: Props = $props()
 
@@ -553,6 +555,7 @@
     <Content
       {sidebarOpen}
       {browserFirst}
+      {isChatWorkspace}
       bind:view
       {activeConnectionId}
       {connectingId}

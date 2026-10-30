@@ -34,10 +34,15 @@ export const getLocalBlueThemeCss = () => `
   }
 
   nav,
-  header,
   aside {
     background-color: var(--owui-desktop-blue-sidebar) !important;
     border-color: var(--owui-desktop-border) !important;
+  }
+
+  /* RomaAI owns navigation at the desktop level; retain only the chat body. */
+  nav,
+  aside {
+    display: none !important;
   }
 
   [class*="text-gray"],

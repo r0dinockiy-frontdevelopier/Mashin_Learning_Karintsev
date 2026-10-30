@@ -7,7 +7,6 @@
   import GetStartedModal from './GetStartedModal.svelte'
   import AddConnectionModal from './AddConnectionModal.svelte'
   import landingVideo from '../../../../assets/landing.mp4'
-  import romaLogo from '../../../../assets/roma-webui-logo.png'
   import {
     getContentModeClass,
     shouldApplyLocalBlueTheme
@@ -16,6 +15,7 @@
   interface Props {
     sidebarOpen: boolean
     browserFirst: boolean
+    isChatWorkspace: boolean
     view: string
     activeConnectionId: string
     connectingId: string
@@ -40,6 +40,7 @@
   let {
     sidebarOpen,
     browserFirst,
+    isChatWorkspace,
     view,
     activeConnectionId,
     connectingId,
@@ -326,7 +327,7 @@
 </script>
 
 <div
-  class="flex-1 flex flex-col min-w-0 overflow-clip bg-[#eee] dark:bg-[#111] relative content-webview-container {getContentModeClass({ browserFirst, connectionId: activeConnectionId, view })} {!browserFirst && (sidebarOpen
+  class="flex-1 flex flex-col min-w-0 overflow-clip bg-[#eee] dark:bg-[#111] relative content-webview-container {getContentModeClass({ browserFirst, connectionId: activeConnectionId, view })} {!isChatWorkspace ? 'hidden' : ''} {!browserFirst && (sidebarOpen
     ? 'border-l border-black/[0.08] dark:border-white/[0.08] rounded-tl-xl'
     : 'border-t border-black/[0.08] dark:border-white/[0.10]')}"
 >
@@ -341,20 +342,6 @@
       allowpopups
     ></webview>
   {/each}
-
-  {#if browserFirst && view === 'connected' && activeConnectionId === 'local'}
-    <div class="absolute top-2 left-2 z-30 flex items-center gap-2">
-      <div class="h-8 w-8 rounded-lg bg-[#071c38] p-1 shadow-lg" aria-label="RomaWebUI">
-        <img class="h-full w-full object-contain" src={romaLogo} alt="RomaWebUI" />
-      </div>
-      <button class="rounded-lg bg-[#071c38] px-3 py-2 text-xs font-semibold text-white shadow-lg hover:bg-[#0c2c58]" onclick={() => window.electronAPI.openVision?.()}>
-        Зрение
-      </button>
-      <button class="rounded-lg bg-[#071c38] px-3 py-2 text-xs font-semibold text-white shadow-lg hover:bg-[#0c2c58]" onclick={() => window.electronAPI.openVoiceStudio?.()}>
-        Голос
-      </button>
-    </div>
-  {/if}
 
   <!-- Error overlay when webview fails to load -->
   {#if activeWebviewError}
