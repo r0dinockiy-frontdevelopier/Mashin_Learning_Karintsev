@@ -47,3 +47,29 @@ test('Voice sends its turn through the already authenticated local chat', async 
   assert.match(preload, /getF5Status/)
   assert.match(preload, /installF5/)
 })
+
+test('the local Open WebUI guest relays its sign-in token before native Voice starts transcription', async () => {
+  const [guest, content, main] = await Promise.all([
+    read('../src/preload/content-preload.ts'),
+    read('../src/renderer/src/lib/components/Main/Connections/Content.svelte'),
+    read('../src/main/index.ts')
+  ])
+
+  assert.match(guest, /relayLocalAuthToken/)
+  assert.match(guest, /type: 'token:update'/)
+  assert.match(guest, /localStorage\.getItem\('token'\)/)
+  assert.match(content, /connId !== 'local'/)
+  assert.match(main, /name="language"/)
+  assert.match(main, /'ru'/)
+})
+
+test('F5 status does not report a stale non-F5 Python service as ready', async () => {
+  const [main, service] = await Promise.all([
+    read('../src/main/index.ts'),
+    read('../scripts/f5-tts-service.py')
+  ])
+
+  assert.match(main, /payload\?\.ready && payload\?\.f5Installed/)
+  assert.match(service, /"f5Installed"/)
+  assert.match(service, /find_spec\("f5_tts"\)/)
+})

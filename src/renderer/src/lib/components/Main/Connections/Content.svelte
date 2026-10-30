@@ -236,6 +236,7 @@
 
             // Handle auth token relay from webview
             if (requestData.type === 'token:update' && requestData.token) {
+              if (connId !== 'local') return
               window.electronAPI.setAuthToken?.(requestData.token)
               return
             }

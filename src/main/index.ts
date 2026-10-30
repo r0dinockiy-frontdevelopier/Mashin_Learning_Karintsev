@@ -362,7 +362,9 @@ const getF5BootstrapPath = () => getCompanionScriptPath('f5-tts-bootstrap.py')
 const f5Health = async (): Promise<any | null> => {
   try {
     const response = await fetch(`${F5_URL}/health`, { signal: AbortSignal.timeout(1_500) })
-    return response.ok ? await response.json() : null
+    if (!response.ok) return null
+    const payload = await response.json()
+    return payload?.ready && payload?.f5Installed ? payload : null
   } catch {
     return null
   }
@@ -1846,6 +1848,38 @@ if (!gotTheLock) {
     })
     ipcMain.handle('vision:status', () => startVisionService())
     ipcMain.handle('vision:install', () => installVisionService())
+    ipcMain.handle('vision:detect', async (
+      _event,
+      imageBuffer: ArrayBuffer,
+      filename = 'image.png',
+      mimeType = 'image/png'
+    ) => {
+      const status = await startVisionService()
+      if (!status.ready) {
+        throw new Error(status.error ?? 'Локальный модуль YOLO недоступен. Нажмите «Подготовить YOLO».')
+      }
+
+      const safeName = String(filename).replace(/[^a-zA-Z0-9._-]/g, '_') || 'image.png'
+      const safeMimeType = String(mimeType).startsWith('image/') ? mimeType : 'image/png'
+      const form = new FormData()
+      form.append('image', new Blob([imageBuffer], { type: safeMimeType }), safeName)
+
+      try {
+        const response = await fetch(`${VISION_URL}/detect`, {
+          method: 'POST',
+          body: form,
+          signal: AbortSignal.timeout(90_000)
+        })
+        const payload = await response.json().catch(() => null)
+        if (!response.ok) {
+          throw new Error(payload?.detail ?? `YOLO не обработал изображение (HTTP ${response.status}).`)
+        }
+        return payload
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : ''
+        throw new Error(detail || 'Не удалось обработать изображение локальным YOLO.')
+      }
+    })
 
     ipcMain.handle('voice-studio:open', () => {
       createVoiceStudioWindow()
@@ -2416,10 +2450,18 @@ if (!gotTheLock) {
           ''
         ].join('\r\n')
 
+        const language = [
+          '',
+          `--${boundary}`,
+          'Content-Disposition: form-data; name="language"',
+          '',
+          'ru'
+        ].join('\r\n')
         const footer = `\r\n--${boundary}--\r\n`
         const headerBuf = Buffer.from(header, 'utf-8')
+        const languageBuf = Buffer.from(language, 'utf-8')
         const footerBuf = Buffer.from(footer, 'utf-8')
-        const body = Buffer.concat([headerBuf, buffer, footerBuf])
+        const body = Buffer.concat([headerBuf, buffer, languageBuf, footerBuf])
 
         const response = await fetch(`${url}/api/v1/audio/transcriptions`, {
           method: 'POST',
@@ -2436,6 +2478,9 @@ if (!gotTheLock) {
         }
 
         const result = await response.json()
+        if (!result?.text?.trim()) {
+          throw new Error('Локальный модуль распознавания не вернул текст. Проверьте, что сервис речи Open WebUI запущен и выбрана русская модель Whisper.')
+        }
         return result
       } catch (error: any) {
         log.error('voiceInput:transcribe failed:', error)

@@ -18,7 +18,6 @@
   let installing = $state(false)
   let detecting = $state(false)
 
-  const apiUrl = 'http://127.0.0.1:8092'
   const groupedDetections = $derived.by(() => {
     const groups = new Map<string, { count: number; confidence: number }>()
     for (const detection of result?.detections ?? []) {
@@ -79,11 +78,12 @@
     result = null
     message = 'Ищу объекты на изображении…'
     try {
-      const form = new FormData()
-      form.append('image', selectedFile)
-      const response = await fetch(`${apiUrl}/detect`, { method: 'POST', body: form })
-      const payload = await response.json().catch(() => null)
-      if (!response.ok) throw new Error(payload?.detail ?? 'Не удалось обработать изображение.')
+      const payload = await window.electronAPI.detectVision?.(
+        await selectedFile.arrayBuffer(),
+        selectedFile.name,
+        selectedFile.type
+      )
+      if (!payload) throw new Error('Локальный модуль YOLO не ответил.')
       result = payload as VisionResponse
       message = result.warning ?? `Найдено объектов: ${result.detections?.length ?? 0}.`
     } catch (error) {

@@ -72,6 +72,8 @@ const api = {
   openVision: () => ipcRenderer.invoke('vision:open'),
   getVisionStatus: () => ipcRenderer.invoke('vision:status'),
   installVision: () => ipcRenderer.invoke('vision:install'),
+  detectVision: (image: ArrayBuffer, filename?: string, mimeType?: string) =>
+    ipcRenderer.invoke('vision:detect', image, filename, mimeType),
   openVoiceStudio: () => ipcRenderer.invoke('voice-studio:open'),
   getF5Status: () => ipcRenderer.invoke('f5:status'),
   installF5: () => ipcRenderer.invoke('f5:install'),

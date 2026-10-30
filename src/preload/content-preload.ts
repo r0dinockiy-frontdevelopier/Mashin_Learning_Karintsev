@@ -19,6 +19,19 @@ const applyRomaBrand = () => {
 
 const isLocalRomaWebUi = () => ['127.0.0.1', 'localhost'].includes(location.hostname)
 
+let lastRelayedLocalAuthToken = ''
+
+// Native Voice uses the same authenticated loopback session as Chat. The token
+// is intentionally relayed only from the local Open WebUI guest and never
+// written to the renderer DOM or persisted by the desktop shell.
+const relayLocalAuthToken = () => {
+  if (!isLocalRomaWebUi()) return
+  const token = localStorage.getItem('token') ?? ''
+  if (!token || token === lastRelayedLocalAuthToken) return
+  lastRelayedLocalAuthToken = token
+  ipcRenderer.sendToHost('webview:send', { type: 'token:update', token })
+}
+
 const replaceUpstreamOpenWebUiBranding = () => {
   if (!isLocalRomaWebUi()) return
 
@@ -964,6 +977,8 @@ const markFixedQwenModelControls = () => {
 }
 
 window.addEventListener('DOMContentLoaded', () => {
+  relayLocalAuthToken()
+  window.setInterval(relayLocalAuthToken, 1_000)
   applyRomaBrand()
   replaceUpstreamOpenWebUiBranding()
   attachLocalSpeechControls()

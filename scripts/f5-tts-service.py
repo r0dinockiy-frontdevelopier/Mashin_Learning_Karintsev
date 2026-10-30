@@ -11,6 +11,8 @@ import asyncio
 import base64
 import json
 import os
+import importlib.util
+import sys
 import tempfile
 import time
 import uuid
@@ -163,7 +165,17 @@ async def synthesize_with_fallback(voice: dict[str, Any], text: str) -> bytes:
 
 @app.get('/health')
 def health() -> dict[str, Any]:
-    return {"ready": True, "installed": True, "device": device, "warning": device_warning}
+    # Do not advertise readiness merely because FastAPI started. A stale
+    # process can run this file with the general RomaWebUI Python interpreter,
+    # where F5-TTS itself is not installed.
+    return {
+        "ready": True,
+        "installed": True,
+        "f5Installed": importlib.util.find_spec("f5_tts") is not None,
+        "python": sys.executable,
+        "device": device,
+        "warning": device_warning,
+    }
 
 
 @app.get('/voices')
