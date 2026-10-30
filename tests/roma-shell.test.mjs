@@ -1,0 +1,22 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import test from 'node:test'
+
+const readOrEmpty = async (url) => readFile(url, 'utf8').catch(() => '')
+
+test('RomaAI defines the four workspace navigation contract', async () => {
+  const source = await readOrEmpty(new URL('../src/renderer/src/lib/roma/workspaces.ts', import.meta.url))
+
+  assert.match(source, /'chat' \| 'voice' \| 'foto' \| 'settings'/)
+  assert.match(source, /ROMA_NAV_ITEMS/)
+})
+
+test('RomaAI voice bridge sends bounded request and reply events', async () => {
+  const source = await readOrEmpty(new URL('../src/renderer/src/lib/roma/voice-turn-bridge.ts', import.meta.url))
+
+  assert.match(source, /requestVoiceTurn/)
+  assert.match(source, /bindVoiceTurnWebview/)
+  assert.match(source, /roma:voice-turn/)
+  assert.match(source, /roma:voice-turn-result/)
+  assert.match(source, /180_000/)
+})
