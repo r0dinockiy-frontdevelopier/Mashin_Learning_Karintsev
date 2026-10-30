@@ -7,3 +7,6 @@ out
 .eslintcache
 *.log*
 *.tsbuildinfo
+.env
+.webui_secret_key
+_launch/

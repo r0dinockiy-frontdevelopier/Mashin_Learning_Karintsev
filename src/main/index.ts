@@ -1,5 +1,16 @@
 // @ts-nocheck
 
+// ─── Stability guard: ELECTRON_RUN_AS_NODE ──────────────────────────────────
+// If this variable is present in the environment (some integrated terminals,
+// sandboxes and CI runners set it), electron.exe degrades into a plain Node.js
+// process. Everything that touches `app` then explodes with the extremely
+// confusing error "Cannot read properties of undefined (reading 'isPackaged')"
+// and the window never appears. We must remove it *before* any module that
+// reads `app` is loaded, so this runs above every import.
+// `delete` (rather than `= undefined`) truly removes the variable from the
+// environment block inherited by child processes.
+delete process.env.ELECTRON_RUN_AS_NODE
+
 import {
   app,
   shell,
@@ -19,19 +30,19 @@ import {
 } from 'electron'
 import path, { join } from 'path'
 import { readFile, statfs } from 'fs/promises'
+import { execFile, spawn } from 'child_process'
 
-import { electronApp, optimizer, is } from '@electron-toolkit/utils'
+import { existsSync, writeFileSync, unlinkSync } from 'fs'
 
 import {
   getLogFilePath,
-  checkUrlAndOpen,
   clearAllServerLogs,
   getConfig,
   getUserDataPath,
   getInstallDir,
   getServerLog,
   getServerPIDs,
-  getServerPty,
+  getServerProcess,
   installPackage,
   installPython,
   isPackageInstalled,
@@ -45,6 +56,7 @@ import {
   startServer,
   stopAllServers,
   uninstallPython,
+  waitForUrl,
   validateRemoteUrl,
   type AppConfig,
   type Connection
@@ -87,7 +99,7 @@ import { initUpdater, checkForUpdates, downloadUpdate, installUpdate } from './u
 import log from 'electron-log'
 log.transports.file.resolvePathFn = () => getLogFilePath('main')
 
-import icon from '../../resources/icon.png?asset'
+import icon from '../../resources/roma-webui-logo.png?asset'
 
 import { existsSync, writeFileSync, unlinkSync } from 'fs'
 
@@ -142,6 +154,88 @@ if (gpuSandboxDisabled) {
   app.commandLine.appendSwitch('disable-gpu-sandbox')
 }
 
+// ─── GPU Crash Recovery, stage 2 (Windows) ──────────────
+// On some Windows driver combinations --disable-gpu-sandbox is not enough and
+// the GPU process keeps killing the whole app before any window shows up. When
+// that happens twice we fall back to full software rendering for good so the
+// app always starts. Must be called before the `ready` event.
+//
+// WEBUI_ENABLE_GPU controls this:
+//   "1"  — always keep hardware acceleration (opt out of all fallbacks)
+//   "0"  — force software rendering right now, no marker files involved
+//   unset — automatic: software rendering only after repeated GPU failures
+const gpuSoftMarkerPath = join(app.getPath('userData'), '.gpu-software-rendering')
+const gpuSoftMode = existsSync(gpuSoftMarkerPath)
+const gpuEnv = process.env.WEBUI_ENABLE_GPU
+const forceSoftwareRendering = gpuEnv === '0' || (gpuSoftMode && gpuEnv !== '1')
+
+if (forceSoftwareRendering) {
+  log.info(
+    gpuEnv === '0'
+      ? 'Hardware acceleration disabled via WEBUI_ENABLE_GPU=0'
+      : 'Hardware acceleration disabled (repeated GPU failures, software fallback)'
+  )
+  app.disableHardwareAcceleration()
+  app.commandLine.appendSwitch('disable-gpu')
+  app.commandLine.appendSwitch('disable-gpu-compositing')
+  app.commandLine.appendSwitch('disable-software-rasterizer')
+}
+
+// ─── Replaces @electron-toolkit/utils ───────────────────
+// We deliberately do NOT import '@electron-toolkit/utils': it evaluates
+// `electron.app.isPackaged` at module scope, which throws when Electron runs
+// in Node mode. These are faithful re-implementations of the two helpers we
+// actually used, so the dependency is no longer on the startup path.
+const isDev = !app.isPackaged
+
+/**
+ * Equivalent of optimizer.watchWindowShortcuts() from @electron-toolkit/utils.
+ * In development F12 toggles DevTools; in production Ctrl/Cmd+R and
+ * Ctrl+Shift+I are blocked. Ctrl/Cmd +/- zoom is always blocked.
+ */
+const watchWindowShortcuts = (
+  window: Electron.BrowserWindow,
+  options: { escToCloseWindow?: boolean; zoom?: boolean } = {}
+): void => {
+  if (!window) return
+  const { escToCloseWindow = false, zoom = false } = options
+  const { webContents } = window
+
+  webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown') return
+
+    if (!isDev) {
+      if (input.code === 'KeyR' && (input.control || input.meta)) event.preventDefault()
+      if (input.code === 'KeyI' && ((input.alt && input.meta) || (input.control && input.shift)))
+        event.preventDefault()
+    } else if (input.code === 'F12') {
+      if (webContents.isDevToolsOpened()) webContents.closeDevTools()
+      else webContents.openDevTools({ mode: 'undocked' })
+    }
+
+    if (escToCloseWindow && input.code === 'Escape' && input.key !== 'Process') {
+      window.close()
+      event.preventDefault()
+    }
+
+    if (!zoom) {
+      if (input.code === 'Minus' && (input.control || input.meta)) event.preventDefault()
+      if (input.code === 'Equal' && input.shift && (input.control || input.meta))
+        event.preventDefault()
+    }
+  })
+}
+
+/**
+ * Equivalent of electronApp.setAppUserModelId(). In development the executable
+ * path is used so Windows groups taskbar entries and notifications correctly.
+ */
+const setAppUserModelId = (id: string): void => {
+  if (process.platform === 'win32') {
+    app.setAppUserModelId(isDev ? process.execPath : id)
+  }
+}
+
 // Prevent Chromium from permanently blocking WebGL / 3-D APIs after
 // repeated GPU process crashes within the same session.
 app.disableDomainBlockingFor3DAPIs()
@@ -152,6 +246,8 @@ let mainWindow: BrowserWindow | null = null
 let contentWindow: BrowserWindow | null = null
 let spotlightWindow: BrowserWindow | null = null
 let voiceInputWindow: BrowserWindow | null = null
+let visionWindow: BrowserWindow | null = null
+let voiceStudioWindow: BrowserWindow | null = null
 let tray: Tray | null = null
 let isQuiting = false
 
@@ -162,6 +258,223 @@ let SERVER_REACHABLE = false
 let SERVER_PID: number | null = null
 let AUTH_TOKEN: string | null = null
 let voiceInputRecording = false
+let speechProcess: ReturnType<typeof execFile> | null = null
+let visionProcess: ReturnType<typeof spawn> | null = null
+let visionInstallation: Promise<{ ready: boolean; installNeeded?: boolean; error?: string }> | null = null
+let f5Process: ReturnType<typeof spawn> | null = null
+let f5Installation: Promise<{ ready: boolean; installed?: boolean; device?: string; error?: string }> | null = null
+
+const VISION_PORT = 8092
+const VISION_URL = `http://127.0.0.1:${VISION_PORT}`
+
+const getVisionPythonPath = () =>
+  join(process.env.APPDATA ?? app.getPath('appData'), 'open-webui', 'vision-python', 'Scripts', 'python.exe')
+
+const getCompanionScriptPath = (name: string) =>
+  app.isPackaged
+    ? join(process.resourcesPath, 'app.asar.unpacked', 'scripts', name)
+    : join(app.getAppPath(), 'scripts', name)
+const getVisionScriptPath = () => getCompanionScriptPath('yolo-service.py')
+const getVisionBootstrapPath = () => getCompanionScriptPath('yolo-bootstrap.py')
+
+const isVisionReady = async (): Promise<boolean> => {
+  try {
+    const response = await fetch(`${VISION_URL}/health`, { signal: AbortSignal.timeout(1_500) })
+    return response.ok
+  } catch {
+    return false
+  }
+}
+
+const waitForVision = async (): Promise<boolean> => {
+  for (let attempt = 0; attempt < 80; attempt++) {
+    if (await isVisionReady()) return true
+    await new Promise((resolve) => setTimeout(resolve, 250))
+  }
+  return false
+}
+
+const startVisionService = async (): Promise<{ ready: boolean; installNeeded?: boolean; error?: string }> => {
+  if (await isVisionReady()) return { ready: true }
+
+  const python = getVisionPythonPath()
+  const script = getVisionScriptPath()
+  if (!existsSync(python)) return { ready: false, installNeeded: true }
+  if (!existsSync(script)) return { ready: false, error: 'Не найден локальный файл сервиса YOLO.' }
+
+  if (!visionProcess || visionProcess.killed) {
+    visionProcess = spawn(python, [script], {
+      cwd: app.getAppPath(),
+      env: {
+        ...process.env,
+        ROMAWEBUI_SERVICE_HOST: '127.0.0.1',
+        ROMAWEBUI_SERVICE_PORT: String(VISION_PORT)
+      },
+      stdio: 'ignore',
+      windowsHide: true
+    })
+    visionProcess.once('exit', () => {
+      visionProcess = null
+    })
+  }
+
+  return (await waitForVision())
+    ? { ready: true }
+    : { ready: false, error: 'Локальный сервис YOLO не запустился. Откройте приложение заново после установки.' }
+}
+
+const installVisionService = async (): Promise<{ ready: boolean; installNeeded?: boolean; error?: string }> => {
+  if (visionInstallation) return visionInstallation
+
+  visionInstallation = (async () => {
+    const appPython = join(getInstallDir(), 'python', 'python.exe')
+    const bootstrap = getVisionBootstrapPath()
+    if (!existsSync(appPython) || !existsSync(bootstrap)) {
+      return { ready: false, error: 'Не найдено окружение RomaWebUI для установки YOLO.' }
+    }
+
+    try {
+      await new Promise<void>((resolve, reject) => {
+        execFile(appPython, [bootstrap], { cwd: app.getAppPath(), windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, (error, _stdout, stderr) => {
+          if (error) reject(new Error(String(stderr || error.message)))
+          else resolve()
+        })
+      })
+      return await startVisionService()
+    } catch (error) {
+      log.error('vision:install failed', error)
+      return { ready: false, error: 'Не удалось установить YOLO. Проверьте подключение и свободное место на диске.' }
+    } finally {
+      visionInstallation = null
+    }
+  })()
+
+  return visionInstallation
+}
+
+const F5_PORT = 8093
+const F5_URL = `http://127.0.0.1:${F5_PORT}`
+const getF5PythonPath = () =>
+  join(process.env.APPDATA ?? app.getPath('appData'), 'open-webui', 'f5-python', 'Scripts', 'python.exe')
+const getF5ScriptPath = () => getCompanionScriptPath('f5-tts-service.py')
+const getF5BootstrapPath = () => getCompanionScriptPath('f5-tts-bootstrap.py')
+
+const f5Health = async (): Promise<any | null> => {
+  try {
+    const response = await fetch(`${F5_URL}/health`, { signal: AbortSignal.timeout(1_500) })
+    return response.ok ? await response.json() : null
+  } catch {
+    return null
+  }
+}
+
+const startF5Service = async (): Promise<{ ready: boolean; installed?: boolean; device?: string; error?: string }> => {
+  const alreadyReady = await f5Health()
+  if (alreadyReady) return { ready: true, installed: true, device: alreadyReady.device }
+  const python = getF5PythonPath()
+  const script = getF5ScriptPath()
+  if (!existsSync(python)) return { ready: false, installed: false }
+  if (!existsSync(script)) return { ready: false, installed: false, error: 'Не найден локальный файл F5-TTS.' }
+
+  if (!f5Process || f5Process.killed) {
+    f5Process = spawn(python, [script], {
+      cwd: app.getAppPath(),
+      env: { ...process.env, ROMAWEBUI_SERVICE_HOST: '127.0.0.1', ROMAWEBUI_SERVICE_PORT: String(F5_PORT) },
+      stdio: 'ignore',
+      windowsHide: true
+    })
+    f5Process.once('exit', () => {
+      f5Process = null
+    })
+  }
+
+  for (let attempt = 0; attempt < 80; attempt++) {
+    const status = await f5Health()
+    if (status) return { ready: true, installed: true, device: status.device }
+    await new Promise((resolve) => setTimeout(resolve, 250))
+  }
+  return { ready: false, installed: true, error: 'Локальный сервис F5-TTS не запустился.' }
+}
+
+const installF5Service = async (): Promise<{ ready: boolean; installed?: boolean; device?: string; error?: string }> => {
+  if (f5Installation) return f5Installation
+  f5Installation = (async () => {
+    const appPython = join(getInstallDir(), 'python', 'python.exe')
+    const bootstrap = getF5BootstrapPath()
+    if (!existsSync(appPython) || !existsSync(bootstrap)) {
+      return { ready: false, installed: false, error: 'Не найдено окружение RomaWebUI для установки F5-TTS.' }
+    }
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const child = spawn(appPython, [bootstrap], { cwd: app.getAppPath(), stdio: 'ignore', windowsHide: true })
+        child.once('error', reject)
+        child.once('exit', (code) => code === 0 ? resolve() : reject(new Error(`F5 bootstrap exited with ${code}`)))
+      })
+      return await startF5Service()
+    } catch (error) {
+      log.error('f5:install failed', error)
+      return { ready: false, installed: false, error: 'Не удалось установить F5-TTS. Чат продолжит работать с Piper.' }
+    } finally {
+      f5Installation = null
+    }
+  })()
+  return f5Installation
+}
+
+/**
+ * Exercise the exact Piper launch path once after Electron starts.  This keeps
+ * a failed local TTS installation observable even before the user presses the
+ * read-aloud button, and never stores chat text in its diagnostic file.
+ */
+const verifyLocalPiperAtStartup = async (): Promise<void> => {
+  if (process.platform !== 'win32') return
+
+  const userDataPath = getUserDataPath()
+  const piperPython = join(getInstallDir(), 'python', 'python.exe')
+  const piperScript = join(app.getAppPath(), 'scripts', 'piper-tts.py')
+  const piperVoicesDir = join(userDataPath, 'piper-voices')
+  const checkPath = join(userDataPath, 'piper-startup-check.json')
+  const outputPath = join(userDataPath, 'piper-audio', 'startup-check.wav')
+  const state = {
+    pythonExists: existsSync(piperPython),
+    scriptExists: existsSync(piperScript),
+    modelExists: existsSync(join(piperVoicesDir, 'ru_RU-ruslan-medium.onnx')),
+    modelConfigExists: existsSync(join(piperVoicesDir, 'ru_RU-ruslan-medium.onnx.json')),
+    status: 'starting'
+  }
+
+  try {
+    writeFileSync(checkPath, JSON.stringify(state, null, 2))
+    if (!state.pythonExists || !state.scriptExists || !state.modelExists || !state.modelConfigExists) {
+      throw new Error('Piper prerequisites are missing')
+    }
+
+    await new Promise<void>((resolve, reject) => {
+      execFile(
+        piperPython,
+        [
+          piperScript,
+          '--voices-dir', piperVoicesDir,
+          '--output', outputPath,
+          '--text-base64', Buffer.from('Готово', 'utf8').toString('base64')
+        ],
+        { windowsHide: true, timeout: 45_000, maxBuffer: 1024 * 1024 },
+        (error, _stdout, stderr) => {
+          if (error) reject(new Error(String(stderr || error.message)))
+          else resolve()
+        }
+      )
+    })
+
+    state.status = existsSync(outputPath) ? 'ready' : 'missing-output'
+    try { unlinkSync(outputPath) } catch {}
+  } catch (error) {
+    state.status = `failed: ${error instanceof Error ? error.message.slice(0, 500) : String(error).slice(0, 500)}`
+    log.error('speech:piper-startup-check-failed', state)
+  }
+
+  try { writeFileSync(checkPath, JSON.stringify(state, null, 2)) } catch {}
+}
 
 // ─── Global Shortcuts ───────────────────────────────────
 
@@ -317,7 +630,7 @@ function createSpotlightWindow(): BrowserWindow {
     }
   })
 
-  if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
+  if (isDev && process.env['ELECTRON_RENDERER_URL']) {
     spotlightWindow.loadURL(`${process.env['ELECTRON_RENDERER_URL']}/spotlight.html`)
   } else {
     spotlightWindow.loadFile(join(__dirname, '../renderer/spotlight.html'))
@@ -432,7 +745,7 @@ function createVoiceInputWindow(): BrowserWindow {
     }
   )
 
-  if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
+  if (isDev && process.env['ELECTRON_RENDERER_URL']) {
     voiceInputWindow.loadURL(`${process.env['ELECTRON_RENDERER_URL']}/voice-input.html`)
   } else {
     voiceInputWindow.loadFile(join(__dirname, '../renderer/voice-input.html'))
@@ -444,6 +757,78 @@ function createVoiceInputWindow(): BrowserWindow {
   })
 
   return voiceInputWindow
+}
+
+function createVisionWindow(): BrowserWindow {
+  if (visionWindow && !visionWindow.isDestroyed()) {
+    visionWindow.show()
+    visionWindow.focus()
+    return visionWindow
+  }
+
+  visionWindow = new BrowserWindow({
+    width: 1080,
+    height: 760,
+    minWidth: 760,
+    minHeight: 560,
+    title: 'RomaWebUI — Зрение',
+    icon: path.join(__dirname, 'assets/icon.png'),
+    autoHideMenuBar: true,
+    backgroundColor: '#071c38',
+    webPreferences: {
+      preload: join(__dirname, '../preload/vision-preload.js'),
+      sandbox: false,
+      contextIsolation: true,
+      nodeIntegration: false
+    }
+  })
+
+  if (isDev && process.env['ELECTRON_RENDERER_URL']) {
+    visionWindow.loadURL(`${process.env['ELECTRON_RENDERER_URL']}/vision.html`)
+  } else {
+    visionWindow.loadFile(join(__dirname, '../renderer/vision.html'))
+  }
+
+  visionWindow.on('closed', () => {
+    visionWindow = null
+  })
+  return visionWindow
+}
+
+function createVoiceStudioWindow(): BrowserWindow {
+  if (voiceStudioWindow && !voiceStudioWindow.isDestroyed()) {
+    voiceStudioWindow.show()
+    voiceStudioWindow.focus()
+    return voiceStudioWindow
+  }
+
+  voiceStudioWindow = new BrowserWindow({
+    width: 860,
+    height: 700,
+    minWidth: 680,
+    minHeight: 540,
+    title: 'RomaWebUI — Голос',
+    icon: path.join(__dirname, 'assets/icon.png'),
+    autoHideMenuBar: true,
+    backgroundColor: '#071c38',
+    webPreferences: {
+      preload: join(__dirname, '../preload/voice-studio-preload.js'),
+      sandbox: false,
+      contextIsolation: true,
+      nodeIntegration: false
+    }
+  })
+
+  if (isDev && process.env['ELECTRON_RENDERER_URL']) {
+    voiceStudioWindow.loadURL(`${process.env['ELECTRON_RENDERER_URL']}/voice-studio.html`)
+  } else {
+    voiceStudioWindow.loadFile(join(__dirname, '../renderer/voice-studio.html'))
+  }
+
+  voiceStudioWindow.on('closed', () => {
+    voiceStudioWindow = null
+  })
+  return voiceStudioWindow
 }
 
 function playChime(ascending: boolean): Promise<void> {
@@ -670,7 +1055,7 @@ function createMainWindow(show = true): void {
     return { action: 'deny' }
   })
 
-  if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
+  if (isDev && process.env['ELECTRON_RENDERER_URL']) {
     mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL'])
   } else {
     mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
@@ -783,7 +1168,7 @@ const updateTray = () => {
   // Virtual local connection (when package is installed)
   const localItem = isPackageInstalled('open-webui')
     ? [{
-        label: `${CONFIG.defaultConnectionId === 'local' ? '★ ' : ''}Open WebUI (Local)`,
+        label: `${CONFIG.defaultConnectionId === 'local' ? '★ ' : ''}RomaWebUI (Local)`,
         sublabel: SERVER_URL || `http://127.0.0.1:${CONFIG.localServer?.port ?? 8080}`,
         click: async () => {
           const result = await connectTo(buildLocalConnection())
@@ -796,7 +1181,7 @@ const updateTray = () => {
 
   const trayMenuTemplate = [
     {
-      label: 'Show Open WebUI',
+      label: 'Show RomaWebUI',
       click: () => {
         mainWindow?.show()
         mainWindow?.focus()
@@ -822,7 +1207,7 @@ const updateTray = () => {
         ]
       : []),
     {
-      label: 'Quit Open WebUI',
+      label: 'Quit RomaWebUI',
       accelerator: 'CommandOrControl+Q',
       click: async () => {
         await stopServerHandler()
@@ -845,7 +1230,7 @@ const buildLocalConnection = (): Connection => {
   const port = CONFIG?.localServer?.port ?? 8080
   return {
     id: 'local',
-    name: 'Open WebUI',
+    name: 'RomaWebUI',
     type: 'local',
     url: SERVER_URL || `http://127.0.0.1:${port}`
   }
@@ -924,6 +1309,21 @@ const startServerHandler = async (): Promise<boolean> => {
   try {
     CONFIG = await getConfig()
 
+    // `npm run dev` starts Open WebUI from its regular Node parent because
+    // Electron's restricted Windows token cannot read the installed package
+    // assets. Reuse that healthy local server instead of spawning a second one.
+    const existingServerUrl = `http://127.0.0.1:${CONFIG?.localServer?.port ?? 8080}`
+    if (await waitForUrl(existingServerUrl, 1, 0)) {
+      SERVER_URL = existingServerUrl
+      SERVER_PID = null
+      SERVER_STATUS = 'started'
+      SERVER_REACHABLE = true
+      sendToRenderer('status:server', SERVER_STATUS)
+      sendToRenderer('server:ready', { url: SERVER_URL })
+      updateTray()
+      return true
+    }
+
     // Auto-update the open-webui pip package to latest before starting.
     // Only when autoUpdate is enabled (default) and no version pin is set.
     const autoUpdate = CONFIG?.localServer?.autoUpdate !== false
@@ -950,6 +1350,16 @@ const startServerHandler = async (): Promise<boolean> => {
     )
     SERVER_URL = url
     SERVER_PID = pid
+    // Cold starts can spend well over ten seconds on database migrations and
+    // model/index initialization. Keep the server alive for the same two-minute
+    // startup window used by the connection flow before reporting failure.
+    const ready = await waitForUrl(SERVER_URL, 240, 500)
+    if (!ready) {
+      await stopAllServers()
+      SERVER_URL = null
+      SERVER_PID = null
+      throw new Error('Open WebUI server did not become reachable. Check the server log for details.')
+    }
     SERVER_STATUS = 'started'
     log.info('Server started:', SERVER_URL, SERVER_PID)
     sendToRenderer('status:server', SERVER_STATUS)
@@ -958,11 +1368,9 @@ const startServerHandler = async (): Promise<boolean> => {
     connectPtyPort(pid)
     updateTray()
 
-    checkUrlAndOpen(SERVER_URL, async () => {
-      SERVER_REACHABLE = true
-      sendToRenderer('server:ready', { url: SERVER_URL })
-      updateTray()
-    })
+    SERVER_REACHABLE = true
+    sendToRenderer('server:ready', { url: SERVER_URL })
+    updateTray()
 
     return true
   } catch (error) {
@@ -979,12 +1387,11 @@ const startServerHandler = async (): Promise<boolean> => {
 const activePtyDisposables: Map<number, { dispose: () => void }> = new Map()
 
 /**
- * Creates a MessagePort-based channel between a PTY process and the renderer.
- * Supports multiple concurrent PTYs — each identified by PID.
+ * Creates a MessagePort-based channel between the Open WebUI child process and the renderer.
+ * Supports multiple concurrent server processes — each identified by PID.
  *
  * Flow:
- *   PTY stdout → port1.postMessage → [transfer] → port2 (renderer) → xterm.write
- *   xterm.onData → port2.postMessage → [transfer] → port1 (main) → PTY.write
+ *   process stdout/stderr → port1.postMessage → [transfer] → port2 (renderer) → xterm.write
  */
 const connectPtyPort = (pid?: number): void => {
   const targetPid = pid ?? SERVER_PID
@@ -1007,8 +1414,8 @@ const connectPtyPort = (pid?: number): void => {
   activePtyDisposables.get(targetPid)?.dispose()
   activePtyDisposables.delete(targetPid)
 
-  const ptyProcess = getServerPty(targetPid)
-  log.info(`pty:connect — PID ${targetPid}, pty exists: ${!!ptyProcess}`)
+  const serverProcess = getServerProcess(targetPid)
+  log.info(`pty:connect — PID ${targetPid}, process exists: ${!!serverProcess}`)
 
   // Replay buffered output so renderer sees full history
   const buffer = getServerLog(targetPid)
@@ -1018,21 +1425,24 @@ const connectPtyPort = (pid?: number): void => {
     }
   }
 
-  // PTY → port1 → renderer
-  if (ptyProcess) {
-    const disposable = ptyProcess.onData((data: string) => {
-      port1.postMessage({ type: 'output', data })
-    })
-    activePtyDisposables.set(targetPid, disposable)
-
-    // Renderer → port1 → PTY (interactive input)
-    port1.on('message', (event) => {
-      const msg = event.data
-      if (msg.type === 'input') {
-        ptyProcess.write(msg.data)
-      } else if (msg.type === 'resize') {
-        ptyProcess.resize(msg.cols, msg.rows)
+  // Process stdout/stderr → port1 → renderer
+  if (serverProcess) {
+    const forwardOutput = (data: Buffer | string) => {
+      port1.postMessage({ type: 'output', data: data.toString() })
+    }
+    serverProcess.stdout?.on('data', forwardOutput)
+    serverProcess.stderr?.on('data', forwardOutput)
+    activePtyDisposables.set(targetPid, {
+      dispose: () => {
+        serverProcess.stdout?.off('data', forwardOutput)
+        serverProcess.stderr?.off('data', forwardOutput)
       }
+    })
+
+    // The HTTP server does not need a terminal, but preserve stdin forwarding
+    // for commands entered through the existing log panel.
+    port1.on('message', (event) => {
+      if (event.data?.type === 'input') serverProcess.stdin?.write(event.data.data)
     })
     port1.start()
   }
@@ -1175,7 +1585,12 @@ const sendToRenderer = (type: string, data?: any) => {
 
 // ─── App Lifecycle ──────────────────────────────────────
 
-const gotTheLock = app.requestSingleInstanceLock()
+// On affected Windows builds Electron needs --no-sandbox before JavaScript
+// starts. Chromium's SingletonLock can then fail with ERROR_ACCESS_DENIED in
+// development, which prevents the window from being created. The lock is only
+// skipped for that dev-only workaround; packaged applications keep it.
+const skipSingleInstanceLock = process.platform === 'win32' && isDev && process.argv.includes('--no-sandbox')
+const gotTheLock = skipSingleInstanceLock || app.requestSingleInstanceLock()
 if (!gotTheLock) {
   app.quit()
 } else {
@@ -1188,7 +1603,7 @@ if (!gotTheLock) {
   })
 
   app.setAboutPanelOptions({
-    applicationName: 'Open WebUI',
+    applicationName: 'RomaWebUI',
     iconPath: icon,
     applicationVersion: app.getVersion(),
     version: app.getVersion(),
@@ -1199,13 +1614,19 @@ if (!gotTheLock) {
   app.whenReady().then(async () => {
     CONFIG = await getConfig()
     loadSpotlightPosition()
-    log.info('Config:', CONFIG)
+    // Configuration may contain connection strings and API credentials. Keep
+    // startup diagnostics useful without writing those values to the console.
+    log.info('Configuration loaded')
 
-    app.name = 'Open WebUI'
+    app.name = 'RomaWebUI'
     if (process.platform === 'darwin' && app.dock) {
       app.dock.setIcon(icon)
     }
-    electronApp.setAppUserModelId('com.openwebui.desktop')
+    setAppUserModelId('com.openwebui.desktop')
+
+    // Run independently of the chat UI so a broken local voice engine is
+    // diagnosed at launch rather than after an assistant reply is generated.
+    void verifyLocalPiperAtStartup()
 
     // ─── GPU Process Crash Recovery ──────────────────
     // If the GPU process exits fatally (e.g. sandbox init failure on
@@ -1232,6 +1653,18 @@ if (!gotTheLock) {
               log.warn('Failed to write GPU crash marker:', e)
             }
             app.relaunch({ args: [...process.argv.slice(1), '--disable-gpu-sandbox'] })
+            app.exit(0)
+          } else if (!gpuSoftMode && process.env.WEBUI_ENABLE_GPU !== '1') {
+            // Stage 2: the GPU sandbox is already off and the GPU process is
+            // still dying, so hardware acceleration itself is unusable on this
+            // machine. Switch to software rendering permanently and relaunch.
+            log.info('GPU still failing — falling back to software rendering')
+            try {
+              writeFileSync(gpuSoftMarkerPath, new Date().toISOString(), 'utf-8')
+            } catch (e) {
+              log.warn('Failed to write software rendering marker:', e)
+            }
+            app.relaunch({ args: process.argv.slice(1) })
             app.exit(0)
           }
         }
@@ -1281,7 +1714,7 @@ if (!gotTheLock) {
     })
 
     app.on('browser-window-created', (_, window) => {
-      optimizer.watchWindowShortcuts(window)
+      watchWindowShortcuts(window)
 
       // Auto-reload when the renderer process dies so the user doesn't
       // see a permanent blank/grey screen.
@@ -1405,6 +1838,101 @@ if (!gotTheLock) {
 
     ipcMain.handle('app:contentPreloadPath', () => {
       return `file://${join(__dirname, '../preload/content-preload.js')}`
+    })
+
+    ipcMain.handle('vision:open', () => {
+      createVisionWindow()
+      return true
+    })
+    ipcMain.handle('vision:status', () => startVisionService())
+    ipcMain.handle('vision:install', () => installVisionService())
+
+    ipcMain.handle('voice-studio:open', () => {
+      createVoiceStudioWindow()
+      return true
+    })
+    ipcMain.handle('f5:status', () => startF5Service())
+    ipcMain.handle('f5:install', () => installF5Service())
+    ipcMain.handle('f5:settings', async () => {
+      const state = await startF5Service()
+      if (!state.ready) return { voiceId: null }
+      try {
+        const response = await fetch(`${F5_URL}/settings`, { signal: AbortSignal.timeout(5_000) })
+        return response.ok ? await response.json() : { voiceId: null }
+      } catch {
+        return { voiceId: null }
+      }
+    })
+    ipcMain.handle('f5:settings:set', async (_event, voiceId: string | null) => {
+      const state = await startF5Service()
+      if (!state.ready) return { voiceId: null, error: state.error ?? 'F5-TTS ещё не установлен.' }
+      try {
+        const response = await fetch(`${F5_URL}/settings`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ voiceId: voiceId || null }),
+          signal: AbortSignal.timeout(5_000)
+        })
+        return response.ok ? await response.json() : { voiceId: null, error: 'Не удалось сохранить выбор голоса.' }
+      } catch {
+        return { voiceId: null, error: 'Не удалось сохранить выбор голоса.' }
+      }
+    })
+    ipcMain.handle('f5:voices', async () => {
+      const state = await startF5Service()
+      if (!state.ready) return { voices: [], error: state.error ?? 'F5-TTS ещё не установлен.' }
+      try {
+        const response = await fetch(`${F5_URL}/voices`, { signal: AbortSignal.timeout(10_000) })
+        return response.ok ? { voices: await response.json() } : { voices: [], error: 'Не удалось загрузить образцы голосов.' }
+      } catch {
+        return { voices: [], error: 'Не удалось связаться с локальным F5-TTS.' }
+      }
+    })
+    ipcMain.handle('f5:upload', async (_event, audio: ArrayBuffer, name: string, transcript: string) => {
+      const state = await startF5Service()
+      if (!state.ready) return { error: state.error ?? 'Сначала установите F5-TTS.' }
+      try {
+        const form = new FormData()
+        form.append('audio', new Blob([Buffer.from(audio)]), name || 'reference.wav')
+        form.append('transcript', transcript || '')
+        const response = await fetch(`${F5_URL}/voices`, { method: 'POST', body: form, signal: AbortSignal.timeout(30_000) })
+        const body = await response.json().catch(() => null)
+        return response.ok ? { voice: body } : { error: body?.detail ?? 'Не удалось сохранить образец голоса.' }
+      } catch {
+        return { error: 'Не удалось сохранить образец голоса.' }
+      }
+    })
+    ipcMain.handle('f5:delete', async (_event, voiceId: string) => {
+      try {
+        const response = await fetch(`${F5_URL}/voices/${encodeURIComponent(voiceId)}`, { method: 'DELETE', signal: AbortSignal.timeout(10_000) })
+        if (!response.ok) return { error: 'Не удалось удалить образец голоса.' }
+        return { deleted: true }
+      } catch {
+        return { error: 'Не удалось удалить образец голоса.' }
+      }
+    })
+    ipcMain.handle('f5:speak', async (_event, text: string, voiceId?: string | null) => {
+      const state = await startF5Service()
+      if (!state.ready) return { error: state.error ?? 'F5-TTS ещё не установлен.' }
+      try {
+        let selectedVoice = voiceId
+        if (!selectedVoice) {
+          const settings = await fetch(`${F5_URL}/settings`, { signal: AbortSignal.timeout(5_000) })
+          if (settings.ok) selectedVoice = (await settings.json()).voiceId ?? null
+        }
+        if (!selectedVoice) return { error: 'Для «Моего голоса» сначала выберите сохранённый образец.' }
+        const response = await fetch(`${F5_URL}/speak`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ text, voiceId: selectedVoice }),
+          signal: AbortSignal.timeout(190_000)
+        })
+        if (!response.ok) return { error: 'Не удалось подготовить локальный голосовой ответ.' }
+        const bytes = Buffer.from(await response.arrayBuffer())
+        return { audioBase64: bytes.toString('base64'), mimeType: 'audio/wav' }
+      } catch {
+        return { error: 'Не удалось подготовить локальный голосовой ответ.' }
+      }
     })
 
     ipcMain.handle('app:defaultDataPath', () => {
@@ -1730,6 +2258,84 @@ if (!gotTheLock) {
 
     // ── Voice Input ─────────────────────────────────────
 
+    ipcMain.handle('speech:speak', async (_event, rawText: unknown) => {
+      const text = typeof rawText === 'string' ? rawText.trim().slice(0, 2000) : ''
+      if (!text || process.platform !== 'win32') return { spoken: false }
+
+      // Keep an auditable signal without placing a user's chat content in logs.
+      log.info('speech:speak', { characterCount: text.length })
+
+      if (speechProcess && !speechProcess.killed) speechProcess.kill()
+
+      const piperPython = join(getInstallDir(), 'python', 'python.exe')
+      const piperScript = join(app.getAppPath(), 'scripts', 'piper-tts.py')
+      const piperVoicesDir = join(getUserDataPath(), 'piper-voices')
+      const piperAudioDir = join(getUserDataPath(), 'piper-audio')
+      const audioPath = join(piperAudioDir, `reply-${Date.now()}.wav`)
+
+      try {
+        writeFileSync(
+          join(getUserDataPath(), 'piper-last-attempt.log'),
+          JSON.stringify({
+            pythonExists: existsSync(piperPython),
+            scriptExists: existsSync(piperScript),
+            modelExists: existsSync(join(piperVoicesDir, 'ru_RU-ruslan-medium.onnx')),
+            modelConfigExists: existsSync(join(piperVoicesDir, 'ru_RU-ruslan-medium.onnx.json')),
+            appPath: app.getAppPath()
+          }, null, 2)
+        )
+      } catch {}
+
+      if (!existsSync(piperPython) || !existsSync(piperScript)) {
+        throw new Error('Локальная озвучка Piper не установлена.')
+      }
+
+      await new Promise<void>((resolve, reject) => {
+        const child = execFile(
+          piperPython,
+          [
+            piperScript,
+            '--voices-dir', piperVoicesDir,
+            '--output', audioPath,
+            '--text-base64', Buffer.from(text, 'utf8').toString('base64')
+          ],
+          { windowsHide: true, timeout: 45_000, maxBuffer: 1024 * 1024 },
+          (error, _stdout, stderr) => {
+          if (speechProcess === child) speechProcess = null
+            if (error && !child.killed) {
+              const diagnostic = {
+                code: (error as any).code ?? null,
+                signal: (error as any).signal ?? null,
+                stderr: String(stderr || '').slice(0, 2000)
+              }
+              try {
+                writeFileSync(join(getUserDataPath(), 'piper-last-error.log'), JSON.stringify(diagnostic, null, 2))
+              } catch {}
+              log.error('speech:piper-failed', diagnostic)
+              reject(new Error('Не удалось подготовить локальный голосовой ответ.'))
+            } else resolve()
+          }
+        )
+        speechProcess = child
+      })
+
+      if (!existsSync(audioPath)) {
+        throw new Error('Локальная озвучка не создала аудиофайл.')
+      }
+
+      const audioBase64 = (await readFile(audioPath)).toString('base64')
+      try {
+        unlinkSync(audioPath)
+      } catch {}
+
+      return { spoken: true, audioBase64 }
+    })
+
+    ipcMain.handle('speech:stop', async () => {
+      if (speechProcess && !speechProcess.killed) speechProcess.kill()
+      speechProcess = null
+    })
+
     // Check microphone permission (macOS)
     ipcMain.handle('voiceInput:micPermission', async () => {
       if (process.platform === 'darwin') {
@@ -1743,8 +2349,14 @@ if (!gotTheLock) {
       return 'granted' // Windows/Linux don't need explicit permission
     })
 
-    // Transcribe audio via the connected server's STT endpoint
-    ipcMain.handle('voiceInput:transcribe', async (_event, audioBuffer: ArrayBuffer, rendererToken?: string) => {
+    // Transcribe audio via the connected server's STT endpoint. Both the
+    // compact dictation window and the continuous conversation mode use this
+    // exact local-only request path.
+    const transcribeConversationAudio = async (
+      audioBuffer: ArrayBuffer,
+      rendererToken?: string,
+      audioMimeType?: string
+    ) => {
       try {
         const conn = await getDefaultConnection()
         if (!conn) throw new Error('No connection configured. Set up a connection in Settings first.')
@@ -1782,12 +2394,22 @@ if (!gotTheLock) {
         // Build multipart form data manually using Node.js
         const boundary = '----VoiceInput' + Date.now()
         const buffer = Buffer.from(audioBuffer)
-        const filename = `recording-${Date.now()}.wav`
+        const requestedMimeType = audioMimeType?.split(';', 1)[0]?.trim().toLowerCase()
+        const supportedFormats: Record<string, { mimeType: string; filenameExtension: string }> = {
+          'audio/webm': { mimeType: 'audio/webm', filenameExtension: 'webm' },
+          'audio/ogg': { mimeType: 'audio/ogg', filenameExtension: 'ogg' },
+          'audio/mp4': { mimeType: 'audio/mp4', filenameExtension: 'm4a' },
+          'audio/mpeg': { mimeType: 'audio/mpeg', filenameExtension: 'mp3' },
+          'audio/wav': { mimeType: 'audio/wav', filenameExtension: 'wav' },
+          'audio/x-wav': { mimeType: 'audio/wav', filenameExtension: 'wav' }
+        }
+        const audioFormat = supportedFormats[requestedMimeType ?? ''] ?? supportedFormats['audio/wav']
+        const filename = `recording-${Date.now()}.${audioFormat.filenameExtension}`
 
         const header = [
           `--${boundary}`,
           `Content-Disposition: form-data; name="file"; filename="${filename}"`,
-          `Content-Type: audio/wav`,
+          `Content-Type: ${audioFormat.mimeType}`,
           '',
           ''
         ].join('\r\n')
@@ -1821,6 +2443,19 @@ if (!gotTheLock) {
         }).show()
         throw error
       }
+    }
+
+    ipcMain.handle('voiceInput:transcribe', async (_event, audioBuffer: ArrayBuffer, rendererToken?: string) => {
+      return transcribeConversationAudio(audioBuffer, rendererToken)
+    })
+
+    ipcMain.handle('voice:transcribe', async (
+      _event,
+      audioBuffer: ArrayBuffer,
+      rendererToken?: string,
+      audioMimeType?: string
+    ) => {
+      return transcribeConversationAudio(audioBuffer, rendererToken, audioMimeType)
     })
 
     // Voice input completed — deliver text to chat
@@ -2121,7 +2756,7 @@ if (!gotTheLock) {
     // Create tray
     const trayIcon = nativeImage.createFromPath(icon)
     tray = new Tray(trayIcon.resize({ width: 16, height: 16 }))
-    tray.setToolTip('Open WebUI')
+    tray.setToolTip('RomaWebUI')
     updateTray()
 
 
@@ -2230,6 +2865,18 @@ if (!gotTheLock) {
       voiceInputWindow.destroy()
     }
     voiceInputWindow = null
+    if (visionWindow && !visionWindow.isDestroyed()) {
+      visionWindow.destroy()
+    }
+    visionWindow = null
+    try { visionProcess?.kill() } catch {}
+    visionProcess = null
+    if (voiceStudioWindow && !voiceStudioWindow.isDestroyed()) {
+      voiceStudioWindow.destroy()
+    }
+    voiceStudioWindow = null
+    try { f5Process?.kill() } catch {}
+    f5Process = null
     tray?.destroy()
     tray = null
   })

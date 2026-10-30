@@ -7,9 +7,15 @@
   import GetStartedModal from './GetStartedModal.svelte'
   import AddConnectionModal from './AddConnectionModal.svelte'
   import landingVideo from '../../../../assets/landing.mp4'
+  import romaLogo from '../../../../assets/roma-webui-logo.png'
+  import {
+    getContentModeClass,
+    shouldApplyLocalBlueTheme
+  } from '../../../browser-first.mjs'
 
   interface Props {
     sidebarOpen: boolean
+    browserFirst: boolean
     view: string
     activeConnectionId: string
     connectingId: string
@@ -33,6 +39,7 @@
 
   let {
     sidebarOpen,
+    browserFirst,
     view,
     activeConnectionId,
     connectingId,
@@ -131,6 +138,17 @@
         const connId = wv.getAttribute('partition')?.replace('persist:connection-', '') ?? ''
         if (!connId) return
 
+        wv.addEventListener('dom-ready', () => {
+          if (!browserFirst || !shouldApplyLocalBlueTheme(connId)) return
+
+          wv.executeJavaScript(
+            'Promise.all([window.electronAPI?.applyLocalBlueTheme?.(), window.electronAPI?.applyFixedQwenModelUi?.(), window.electronAPI?.applyRomaBrandingUi?.()])',
+            true
+          ).catch(() => {
+            // Visual customization is cosmetic; a failed injection must not block the chat.
+          })
+        })
+
         // Mark loading when navigation starts
         wv.addEventListener('did-start-loading', () => {
           webviewLoading.set(connId, true)
@@ -201,7 +219,46 @@
             }
 
             try {
-              const response = await window.electronAPI[requestData.type]?.(requestData)
+              let response: any
+              const isLocalVoiceRequest = [
+                'getF5Settings',
+                'getF5Voices',
+                'setF5Voice',
+                'uploadF5Voice',
+                'deleteF5Voice',
+                'f5Speak'
+              ].includes(requestData.type)
+              if (isLocalVoiceRequest && connId !== 'local') {
+                response = { error: 'Недоступно для удалённого подключения.' }
+              } else if (requestData.type === 'voice:transcribe') {
+                response = await window.electronAPI.transcribeVoice?.(
+                  requestData.audio,
+                  requestData.token,
+                  requestData.mimeType
+                )
+              } else if (requestData.type === 'speech:speak') {
+                response = await window.electronAPI.speakText?.(requestData.text)
+              } else if (requestData.type === 'speech:stop') {
+                response = await window.electronAPI.stopSpeaking?.()
+              } else if (requestData.type === 'getF5Settings') {
+                response = await window.electronAPI.getF5Settings?.()
+              } else if (requestData.type === 'getF5Voices') {
+                response = await window.electronAPI.getF5Voices?.()
+              } else if (requestData.type === 'setF5Voice') {
+                response = await window.electronAPI.setF5Voice?.(requestData.voiceId ?? null)
+              } else if (requestData.type === 'uploadF5Voice') {
+                response = await window.electronAPI.uploadF5Voice?.(
+                  requestData.audio,
+                  requestData.name,
+                  requestData.transcript
+                )
+              } else if (requestData.type === 'deleteF5Voice') {
+                response = await window.electronAPI.deleteF5Voice?.(requestData.voiceId)
+              } else if (requestData.type === 'f5Speak') {
+                response = await window.electronAPI.f5Speak?.(requestData.text)
+              } else {
+                response = await window.electronAPI[requestData.type]?.(requestData)
+              }
               if (requestData._requestId) {
                 wv.send('desktop:response', {
                   _responseId: requestData._requestId,
@@ -210,6 +267,12 @@
               }
             } catch (e) {
               console.error('webview:send handler error:', e)
+              if (requestData._requestId) {
+                wv.send('desktop:response', {
+                  _responseId: requestData._requestId,
+                  data: { error: e instanceof Error ? e.message : String(e) }
+                })
+              }
             }
           } else if (event.channel === 'webview:load') {
             const page = event.args?.[0]
@@ -217,6 +280,11 @@
           } else if (event.channel === 'webview:event') {
             const payload = event.args?.[0]
             if (!payload?.type) return
+
+            if (payload.type === 'speech:speak') {
+              await window.electronAPI.speakText?.(payload.data?.text)
+              return
+            }
 
             if (payload.type === 'theme:update') {
               const webuiTheme = payload.data?.theme ?? 'system'
@@ -258,9 +326,9 @@
 </script>
 
 <div
-  class="flex-1 flex flex-col min-w-0 overflow-clip bg-[#eee] dark:bg-[#111] border-t relative content-webview-container {sidebarOpen
+  class="flex-1 flex flex-col min-w-0 overflow-clip bg-[#eee] dark:bg-[#111] relative content-webview-container {getContentModeClass({ browserFirst, connectionId: activeConnectionId, view })} {!browserFirst && (sidebarOpen
     ? 'border-l border-black/[0.08] dark:border-white/[0.08] rounded-tl-xl'
-    : 'border-black/[0.08] dark:border-white/[0.10]'}"
+    : 'border-t border-black/[0.08] dark:border-white/[0.10]')}"
 >
   <!-- Webviews — all open connections stay alive, only active one visible -->
   {#each [...openConnections] as [connId, connUrl] (connId)}
@@ -273,6 +341,20 @@
       allowpopups
     ></webview>
   {/each}
+
+  {#if browserFirst && view === 'connected' && activeConnectionId === 'local'}
+    <div class="absolute top-2 left-2 z-30 flex items-center gap-2">
+      <div class="h-8 w-8 rounded-lg bg-[#071c38] p-1 shadow-lg" aria-label="RomaWebUI">
+        <img class="h-full w-full object-contain" src={romaLogo} alt="RomaWebUI" />
+      </div>
+      <button class="rounded-lg bg-[#071c38] px-3 py-2 text-xs font-semibold text-white shadow-lg hover:bg-[#0c2c58]" onclick={() => window.electronAPI.openVision?.()}>
+        Зрение
+      </button>
+      <button class="rounded-lg bg-[#071c38] px-3 py-2 text-xs font-semibold text-white shadow-lg hover:bg-[#0c2c58]" onclick={() => window.electronAPI.openVoiceStudio?.()}>
+        Голос
+      </button>
+    </div>
+  {/if}
 
   <!-- Error overlay when webview fails to load -->
   {#if activeWebviewError}

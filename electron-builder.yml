@@ -1,5 +1,5 @@
 appId: com.openwebui.desktop
-productName: Open WebUI
+productName: RomaWebUI
 directories:
   buildResources: build
 files:
@@ -15,9 +15,10 @@ extraResources:
     to: CHANGELOG.md
 asarUnpack:
   - resources/**
+  - scripts/**
   - node_modules/node-pty/**
 win:
-  executableName: open-webui
+  executableName: roma-webui
 nsis:
   artifactName: ${name}-${arch}-setup.${ext}
   shortcutName: ${productName}

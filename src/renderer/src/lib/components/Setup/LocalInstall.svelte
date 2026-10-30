@@ -27,10 +27,14 @@
         await window.electronAPI.setConfig({ installDir })
       }
 
-      const ok = await window.electronAPI.installPackage()
+      // The package may have been installed during an earlier attempt. Do not
+      // require a network-dependent upgrade just to start that local server.
+      const packageInstalled = await window.electronAPI.getPackageStatus()
+      const ok = packageInstalled || await window.electronAPI.installPackage()
       if (!ok) { phase = 'error'; errorMsg = $i18n.t('setup.install.failed'); return }
 
-      await window.electronAPI.startServer()
+      const started = await window.electronAPI.startServer()
+      if (!started) throw new Error('Open WebUI server could not start. Open the server log for details.')
       const info = await window.electronAPI.getServerInfo()
 
       await window.electronAPI.setDefaultConnection('local')

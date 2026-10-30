@@ -10,6 +10,7 @@ import * as tar from 'tar'
 
 import { app, shell, Notification, net as electronNet } from 'electron'
 import { execFileSync, exec, spawn, execSync, execFile } from 'child_process'
+import type { ChildProcess } from 'child_process'
 
 import log from 'electron-log'
 log.transports.file.resolvePathFn = () => getLogFilePath('main')
@@ -374,9 +375,28 @@ const pythonEnv = (extra: Record<string, string> = {}): Record<string, string> =
     const currentPath = process.env['PATH'] || process.env['Path'] || ''
     base['PATH'] = `${pythonDir};${currentPath}`
     base['PYTHONIOENCODING'] = 'utf-8'
+
+    // Windows locale variables inherited from some terminals can make
+    // psycopg2 decode PostgreSQL errors with the wrong codec. The standalone
+    // backend path already clears these before launching Open WebUI.
+    delete base['LANG']
+    delete base['LC_ALL']
+    delete base['LC_MESSAGES']
   }
 
   return { ...base, ...extra }
+}
+
+const getLocalPgvectorUrl = (databaseUrl?: string): string | undefined => {
+  if (!databaseUrl) return undefined
+  try {
+    const url = new URL(databaseUrl)
+    url.hostname = '127.0.0.1'
+    url.port = process.env.ROMAWEBUI_PGVECTOR_PORT || '55432'
+    return url.toString()
+  } catch {
+    return undefined
+  }
 }
 
 export const isPythonInstalled = (installationDir?: string) => {
@@ -500,33 +520,31 @@ export const installPackages = async (
   return true
 }
 
-export const isPackageInstalled = (packageName: string): boolean => {
-  const pythonPath = getPythonPath()
-  if (!fs.existsSync(pythonPath)) return false
-  try {
-    const info = execFileSync(pythonPath, ['-m', 'uv', 'pip', 'show', packageName], {
-      encoding: 'utf-8',
-      env: pythonEnv()
-    })
-    return info.includes(`Name: ${packageName}`)
-  } catch {
-    return false
-  }
-}
-
-export const getPackageVersion = (packageName: string): string | null => {
+const getInstalledPackageVersion = (packageName: string): string | null => {
   const pythonPath = getPythonPath()
   if (!fs.existsSync(pythonPath)) return null
   try {
-    const info = execFileSync(pythonPath, ['-m', 'uv', 'pip', 'show', packageName], {
+    // `uv pip show` initializes uv's shared cache even though this is only a
+    // metadata lookup. A locked or inaccessible cache then makes the desktop
+    // app report an installed package as missing. Python's own metadata API
+    // reads the installed distribution directly and needs no cache or network.
+    const version = execFileSync(pythonPath, [
+      '-c',
+      `from importlib.metadata import version; print(version(${JSON.stringify(packageName)}))`
+    ], {
       encoding: 'utf-8',
       env: pythonEnv()
     })
-    const match = info.match(/^Version:\s*(.+)$/m)
-    return match ? match[1].trim() : null
+    return version.trim() || null
   } catch {
     return null
   }
+}
+
+export const isPackageInstalled = (packageName: string): boolean => getInstalledPackageVersion(packageName) !== null
+
+export const getPackageVersion = (packageName: string): string | null => {
+  return getInstalledPackageVersion(packageName)
 }
 
 export const uninstallPackage = (packageName: string): boolean => {
@@ -547,14 +565,12 @@ export const uninstallPackage = (packageName: string): boolean => {
 
 // ─── Server Management ──────────────────────────────────
 
-import * as pty from 'node-pty'
-
 const serverPIDs: Set<number> = new Set()
 const serverLogs: Map<number, string[]> = new Map()
-let serverPtyProcesses: Map<number, pty.IPty> = new Map()
+const serverProcesses: Map<number, ChildProcess> = new Map()
 
 export const getServerPIDs = (): number[] => Array.from(serverPIDs)
-export const getServerPty = (pid: number): pty.IPty | undefined => serverPtyProcesses.get(pid)
+export const getServerProcess = (pid: number): ChildProcess | undefined => serverProcesses.get(pid)
 
 export const startServer = async (
   expose = false,
@@ -563,6 +579,7 @@ export const startServer = async (
   await stopAllServers()
   const config = await getConfig()
   const configEnvVars = config.envVars ?? {}
+  const pgvectorDbUrl = configEnvVars.PGVECTOR_DB_URL || getLocalPgvectorUrl(configEnvVars.DATABASE_URL)
   const host = expose ? '0.0.0.0' : '127.0.0.1'
   if (!isPythonInstalled()) throw new Error('Python is not installed')
   if (!isPackageInstalled('open-webui')) throw new Error('open-webui package is not installed')
@@ -574,7 +591,18 @@ export const startServer = async (
     throw new Error(`Python executable not found at: ${pythonPath}`)
   }
 
-  const commandArgs = ['-m', 'uv', 'run', 'open-webui', 'serve', '--host', host]
+  // On Windows the package installs its console entry point next to Python.
+  // Starting that executable directly avoids `uv run`, which can fail before
+  // launch when uv's shared cache is inaccessible.
+  const serverExecutable = process.platform === 'win32'
+    ? path.join(getPythonInstallationDir(), 'Scripts', 'open-webui.exe')
+    : pythonPath
+  const commandArgs = process.platform === 'win32'
+    ? ['serve', '--host', host]
+    : ['-m', 'uv', 'run', 'open-webui', 'serve', '--host', host]
+  if (!fs.existsSync(serverExecutable)) {
+    throw new Error(`Open WebUI executable not found at: ${serverExecutable}`)
+  }
   const dataDir = getOpenWebUIDataPath()
   const secretKey = getSecretKey()
   if (!fs.existsSync(dataDir)) {
@@ -591,44 +619,77 @@ export const startServer = async (
     }
   }
   commandArgs.push('--port', availablePort.toString())
-  log.info('Starting Open-WebUI server...', pythonPath, commandArgs.join(' '))
+  log.info('Starting Open-WebUI server...', serverExecutable, commandArgs.join(' '))
 
-  let ptyProcess: pty.IPty
+  let serverProcess: ChildProcess
   try {
-    ptyProcess = pty.spawn(pythonPath, commandArgs, {
-      name: 'xterm-256color',
-      cols: 200,
-      rows: 50,
+    // Open WebUI is a long-running HTTP service, not an interactive shell.
+    // node-pty gives its Windows child a restricted token that cannot read the
+    // installed package's static files. A regular child process retains the
+    // user's permissions and still gives us stdout/stderr for the log panel.
+    serverProcess = spawn(serverExecutable, commandArgs, {
+      windowsHide: true,
+      stdio: ['pipe', 'pipe', 'pipe'],
       env: pythonEnv({
         ...(configEnvVars ?? {}),
         DATA_DIR: dataDir,
         WEBUI_SECRET_KEY: secretKey,
-        PYTHONUNBUFFERED: '1'
+        PYTHONUNBUFFERED: '1',
+        // The Electron window is the only UI entry point. Do not let an
+        // inherited Open WebUI setting create a second browser window.
+        WEBUI_OPEN_BROWSER: '0',
+        // A loopback-only RomaWebUI installation has no separate user
+        // accounts: enter the local chat immediately.  Keep authentication
+        // enabled when the user explicitly exposes the server to the network.
+        ...(expose
+          ? {}
+          : {
+              WEBUI_AUTH: 'false',
+              VECTOR_DB: 'pgvector',
+              ...(pgvectorDbUrl ? { PGVECTOR_DB_URL: pgvectorDbUrl } : {}),
+              PGVECTOR_INITIALIZE_MAX_VECTOR_LENGTH: '2560',
+              PGVECTOR_USE_HALFVEC: 'true',
+              RAG_EMBEDDING_ENGINE: 'ollama',
+              RAG_EMBEDDING_MODEL: 'qwen3-embedding:4b',
+              WHISPER_MODEL: 'base',
+              WHISPER_LANGUAGE: 'ru',
+              DEFAULT_MODELS: 'Qwen'
+            })
       })
     })
   } catch (error) {
     throw new Error(
-      `Failed to spawn PTY with ${pythonPath}: ${error?.message ?? error}`
+      `Failed to spawn Open WebUI with ${serverExecutable}: ${error?.message ?? error}`
     )
   }
 
-  const pid = ptyProcess.pid
+  const pid = serverProcess.pid
+  if (!pid) throw new Error(`Open WebUI did not report a process ID: ${serverExecutable}`)
   const rawBuffer: string[] = []
   serverPIDs.add(pid)
   serverLogs.set(pid, rawBuffer)
-  serverPtyProcesses.set(pid, ptyProcess)
+  serverProcesses.set(pid, serverProcess)
 
-  ptyProcess.onData((data: string) => {
-    rawBuffer.push(data)
-    serverLogger.info(`[PID:${pid}] ${data.replace(/[\r\n]+/g, ' ').trim()}`)
+  const onOutput = (data: Buffer | string) => {
+    const text = data.toString()
+    rawBuffer.push(text)
+    serverLogger.info(`[PID:${pid}] ${text.replace(/[\r\n]+/g, ' ').trim()}`)
+  }
+  serverProcess.stdout?.on('data', onOutput)
+  serverProcess.stderr?.on('data', onOutput)
+
+  serverProcess.on('error', (error) => {
+    const text = `\r\n[Failed to start Open WebUI: ${error.message}]\r\n`
+    rawBuffer.push(text)
+    serverLogger.error(`[PID:${pid}] ${error.message}`)
   })
 
-  ptyProcess.onExit(({ exitCode, signal }) => {
-    const exitMsg = `\r\n[Process exited with code ${exitCode}${signal ? ` signal ${signal}` : ''}]\r\n`
+  serverProcess.on('exit', (exitCode, signal) => {
+    const exitMsg = `\r\n[Process exited with code ${exitCode ?? 'unknown'}${signal ? ` signal ${signal}` : ''}]\r\n`
     rawBuffer.push(exitMsg)
     serverLogger.info(`[PID:${pid}] Exited code=${exitCode} signal=${signal}`)
     serverPIDs.delete(pid)
-    serverPtyProcesses.delete(pid)
+    serverProcesses.delete(pid)
   })
 
   let effectiveHost = host
@@ -645,19 +706,10 @@ export async function stopAllServers(): Promise<void> {
   const pidsToStop = Array.from(serverPIDs)
   if (pidsToStop.length === 0) return
 
-  // Kill PTY processes directly — cleaner than process tree termination
+  // The wrapper executable can launch Python as a child on Windows, so stop
+  // the whole process tree instead of only the wrapper process.
   for (const pid of pidsToStop) {
-    const ptyProc = serverPtyProcesses.get(pid)
-    if (ptyProc) {
-      try {
-        ptyProc.kill()
-      } catch (e) {
-        log.warn(`Failed to kill PTY process ${pid}:`, e)
-      }
-    } else {
-      // Fallback for any non-PTY processes
-      await terminateProcessTree(pid, false)
-    }
+    await terminateProcessTree(pid, false)
   }
 
   await sleep(2000)
@@ -673,7 +725,7 @@ export async function stopAllServers(): Promise<void> {
     if (!isProcessRunning(pid)) {
       serverPIDs.delete(pid)
       serverLogs.delete(pid)
-      serverPtyProcesses.delete(pid)
+      serverProcesses.delete(pid)
     } else {
       log.warn(`Process ${pid} may still be running after termination attempts`)
     }
@@ -788,6 +840,24 @@ export const checkUrlAndOpen = async (url: string, callback: Function = async ()
   pollUrl().catch((error) => {
     log.error('Error in URL polling:', error)
   })
+}
+
+/** Wait briefly for a locally spawned HTTP server to accept requests. */
+export const waitForUrl = async (
+  url: string,
+  maxAttempts: number = 20,
+  interval: number = 500
+): Promise<boolean> => {
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      const response = await electronNet.fetch(url, { method: 'HEAD' })
+      if (response.ok) return true
+    } catch {}
+
+    await new Promise((resolve) => setTimeout(resolve, interval))
+  }
+
+  return false
 }
 
 export const validateRemoteUrl = async (url: string): Promise<boolean> => {
@@ -945,6 +1015,19 @@ export const resetApp = async (): Promise<void> => {
       fs.unlinkSync(secretKeyPath)
     } catch (error) {
       log.error('Failed to remove secret key file:', error)
+    }
+  }
+
+  // Clear GPU fallback markers so hardware acceleration is retried after a reset
+  for (const marker of ['.gpu-sandbox-disabled', '.gpu-software-rendering']) {
+    const markerPath = path.join(getUserDataPath(), marker)
+    if (fs.existsSync(markerPath)) {
+      try {
+        fs.unlinkSync(markerPath)
+        log.info(`Removed GPU fallback marker: ${marker}`)
+      } catch (error) {
+        log.error(`Failed to remove ${marker}:`, error)
+      }
     }
   }
 

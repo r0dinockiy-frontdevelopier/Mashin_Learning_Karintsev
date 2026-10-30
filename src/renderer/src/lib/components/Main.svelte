@@ -11,6 +11,7 @@
   let settingsOpen = $state(false)
   let sidebarOpen = $state(true)
   let activeConnectionName = $state('')
+  const browserFirst = true
 
   onMount(async () => {
     connections.set(await window.electronAPI.getConnections())
@@ -33,8 +34,10 @@
     class="h-full w-full flex flex-col bg-[#f5f5f7] dark:bg-[#0a0a0a] text-[#1d1d1f] dark:text-[#fafafa] relative"
     in:fade={{ duration: 200 }}
   >
-    <!-- Persistent top bar -->
-    <div
+    <!-- Desktop navigation is intentionally hidden while the local Open WebUI
+         chat owns the window. Setup and error views remain in Content. -->
+    {#if !browserFirst}
+      <div
       class="flex items-center shrink-0 drag-region {$appInfo?.platform === 'darwin'
         ? 'h-10'
         : 'h-8'}"
@@ -108,12 +111,14 @@
           </button>
         {/if}
       </div>
-    </div>
+      </div>
+    {/if}
 
     <!-- Content area below top bar -->
     <div class="flex-1 min-h-0">
       <Connections
-        {sidebarOpen}
+        sidebarOpen={browserFirst ? false : sidebarOpen}
+        {browserFirst}
         bind:activeConnectionName
         onOpenSettings={() => (settingsOpen = true)}
       />

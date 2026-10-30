@@ -69,6 +69,15 @@ const api = {
   openPath: (folderPath: string) => ipcRenderer.invoke('open:path', folderPath),
   notification: (title: string, body: string) =>
     ipcRenderer.invoke('notification', { title, body }),
+  openVision: () => ipcRenderer.invoke('vision:open'),
+  openVoiceStudio: () => ipcRenderer.invoke('voice-studio:open'),
+  getF5Settings: () => ipcRenderer.invoke('f5:settings'),
+  getF5Voices: () => ipcRenderer.invoke('f5:voices'),
+  setF5Voice: (voiceId: string | null) => ipcRenderer.invoke('f5:settings:set', voiceId),
+  uploadF5Voice: (audio: ArrayBuffer, name: string, transcript: string) =>
+    ipcRenderer.invoke('f5:upload', audio, name, transcript),
+  deleteF5Voice: (voiceId: string) => ipcRenderer.invoke('f5:delete', voiceId),
+  f5Speak: (text: string, voiceId?: string | null) => ipcRenderer.invoke('f5:speak', text, voiceId),
 
   // Config
   getConfig: () => ipcRenderer.invoke('get:config'),
@@ -185,7 +194,13 @@ const api = {
   getChangelog: () => ipcRenderer.invoke('app:changelog'),
 
   // Auth token relay from webview
-  setAuthToken: (token: string) => ipcRenderer.invoke('app:setAuthToken', token)
+  setAuthToken: (token: string) => ipcRenderer.invoke('app:setAuthToken', token),
+
+  // Local Windows speech synthesis used by the embedded chat's read-aloud button.
+  speakText: (text: string) => ipcRenderer.invoke('speech:speak', text),
+  stopSpeaking: () => ipcRenderer.invoke('speech:stop'),
+  transcribeVoice: (audio: ArrayBuffer, token?: string, mimeType?: string) =>
+    ipcRenderer.invoke('voice:transcribe', audio, token, mimeType)
 }
 
 if (process.contextIsolated) {

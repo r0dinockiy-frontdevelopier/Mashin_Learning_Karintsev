@@ -12,12 +12,14 @@
   interface Props {
     onOpenSettings: () => void
     sidebarOpen: boolean
+    browserFirst: boolean
     activeConnectionName?: string
   }
 
   let {
     onOpenSettings,
     sidebarOpen,
+    browserFirst,
     activeConnectionName = $bindable('')
   }: Props = $props()
 
@@ -111,10 +113,6 @@
       await window.electronAPI.startServer()
       const info = await window.electronAPI.getServerInfo()
 
-      installStatus = $i18n.t('main.install.settingUpConnection')
-      await window.electronAPI.setDefaultConnection('local')
-      config.set(await window.electronAPI.getConfig())
-
       // Wait for server to actually be reachable before showing connected view
       installStatus = $i18n.t('main.install.launchingOpenWebUI')
       const maxWait = 120000
@@ -136,7 +134,7 @@
 
       // Now connect — the server is ready
       installStatus = ''
-      connect('local')
+      connect('local', { persistDefault: false })
       installPhase = 'idle'
     } catch (e: any) {
       installPhase = 'error'
@@ -184,7 +182,7 @@
     }
   }
 
-  const connect = (id: string) => {
+  const connect = (id: string, { persistDefault = true }: { persistDefault?: boolean } = {}) => {
     showingLogs = false
     // Toggle: clicking the active connection unselects it
     if (activeConnectionId === id && view === 'connected') {
@@ -194,8 +192,13 @@
       view = 'welcome'
       return
     }
-    // Persist as default so spotlight/startup always use the last-selected connection
-    window.electronAPI.setDefaultConnection(id)
+    // Startup always targets the local server and must not depend on a
+    // writable desktop config. Persist only an explicit user selection.
+    if (persistDefault) {
+      window.electronAPI.setDefaultConnection(id).catch((err: unknown) => {
+        console.warn('Could not save default connection:', err)
+      })
+    }
     // Already-open connection — just switch to it
     if (openConnections.has(id)) {
       connectingId = ''
@@ -447,14 +450,6 @@
       sendToWebview(data)
     })
 
-    // Auto-connect to the default connection on startup so the webview
-    // is pre-loaded and ready for spotlight queries.
-    window.electronAPI.getConfig().then((cfg: any) => {
-      if (cfg?.defaultConnectionId && !activeConnectionId) {
-        connect(cfg.defaultConnectionId)
-      }
-    })
-
     // Check current Open Terminal state on mount
     window.electronAPI.getOpenTerminalInfo().then((info: any) => {
       if (info?.status) {
@@ -471,6 +466,9 @@
     // Check if Open WebUI package is installed
     window.electronAPI.getPackageVersion('open-webui').then((v: string | null) => {
       localInstalled = v !== null
+      // Browser-first mode has one destination: the locally hosted Open WebUI
+      // chat. Do not wait for a saved connection or expose connection setup.
+      if (localInstalled && !activeConnectionId) connect('local', { persistDefault: false })
     })
 
     // Check llama-server state on mount
@@ -530,7 +528,7 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="h-full w-full flex flex-col bg-[#f5f5f7] dark:bg-[#0a0a0a] text-[#1d1d1f] dark:text-[#fafafa]" in:fade={{ duration: 200 }}>
   <div class="flex-1 min-h-0 flex">
-    {#if sidebarOpen}
+    {#if !browserFirst && sidebarOpen}
       <Sidebar
         {activeConnectionId}
         {connectingId}
@@ -554,6 +552,7 @@
 
     <Content
       {sidebarOpen}
+      {browserFirst}
       bind:view
       {activeConnectionId}
       {connectingId}
@@ -599,7 +598,8 @@
     />
   {/if}
 
-  <StatusBar
+  {#if !browserFirst}
+    <StatusBar
     {serverStatus}
     {serverReachable}
     {openTerminalStatus}
@@ -623,5 +623,6 @@
     }}
     onToggleOpenTerminal={toggleOpenTerminal}
     onToggleLlamaCpp={toggleLlamaCpp}
-  />
+    />
+  {/if}
 </div>

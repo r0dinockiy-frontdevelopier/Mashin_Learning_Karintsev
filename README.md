@@ -48,6 +48,13 @@ Use both at the same time.
 - 📡 **Offline-ready.** No internet needed after initial setup.
 - 💻 **Cross-platform.** macOS, Windows, and Linux.
 
+## RomaWebUI: локальные дополнения
+
+- **Зрение (YOLO) прямо в чате.** Нажмите «Фото» рядом с полем сообщения и выберите изображение — текст писать не нужно. Фото отправляется только в локальный YOLO на `127.0.0.1`; в текущем чате появятся исходник, размеченная копия и количество объектов. Модель `yolo11n` устанавливается один раз в `%APPDATA%\open-webui\vision-python`, а вес хранится в `%APPDATA%\open-webui\yolo-models`.
+- **Голос (Piper и F5-TTS) прямо у поля ввода.** Кнопка микрофона ведёт непрерывный разговор. Рядом находится «Голос: Piper»: в нём можно оставить обычную локальную озвучку или с явным согласием загрузить, выбрать и удалить личный образец для F5-TTS. Если F5-TTS временно не отвечает, RomaWebUI автоматически озвучит ответ через Piper. Образцы хранятся только в `%APPDATA%\open-webui\f5-voices`.
+- **RTX 3050 Laptop GPU, 4 ГБ.** YOLO работает на CUDA и при ошибке переходит на CPU. F5-TTS может не поместиться в 4 ГБ видеопамяти: в таком случае сервис автоматически использует CPU, поэтому первая озвучка может занять заметно больше времени.
+- Для первого скачивания моделей нужен интернет; распознавание объектов и синтез речи после этого выполняются локально. Оба вспомогательных сервиса слушают только адрес `127.0.0.1` и не доступны из локальной сети.
+
 ## System Requirements
 
 |  | Local Models | Remote Only |
@@ -76,5 +83,56 @@ No telemetry. No tracking. No phone-home. Your conversations stay on your machin
 npm install
 npm run dev
 ```
+
+### Running locally
+
+| Command | What it does |
+|---------|--------------|
+| `npm run dev` | Builds and launches the desktop app. Wraps `electron-vite dev` with extra diagnostics — if the Electron window fails to start, it tells you why and how to recover instead of exiting silently. |
+| `npm run dev:vite` | Plain `electron-vite dev`, no wrapper. |
+| `npm run backend` | Starts **only** the Python backend and opens it in your browser. Use this when the desktop window won't open, or when you just want the web UI. |
+
+### Environment variables
+
+The app passes everything in `config.json` → `envVars` to the Python server. Two variables
+are handled by the app itself:
+
+| Variable | Default | Meaning |
+|----------|---------|---------|
+| `WEBUI_ENABLE_GPU` | unset | `1` = always keep hardware acceleration. `0` = force software rendering. Unset = automatic fallback after repeated GPU crashes. |
+| `ELECTRON_RUN_AS_NODE` | — | Removed automatically at startup. If it leaks in from your terminal or CI, `electron.exe` degrades into plain Node.js and the app dies with a confusing `Cannot read properties of undefined (reading 'isPackaged')`. |
+
+### Troubleshooting: the window doesn't open
+
+`npm run dev` builds the app, then launches `electron.exe` as a **separate process**.
+If that process crashes, `electron-vite` exits without reporting anything, so the
+terminal looks like this:
+
+```
+starting electron app...
+
+PS C:\...>
+```
+
+`npm run dev` diagnoses this for you. If you still see a silent exit:
+
+1. **Check whether the backend came up** — open <http://127.0.0.1:8080>. The Python
+   server frequently outlives the GUI, and the full interface works in a browser.
+2. **Read the crash reason** — Windows records the failing module and exception code:
+   ```powershell
+   Get-WinEvent -FilterHashtable @{LogName='Application'; Id=1000; StartTime=(Get-Date).AddMinutes(-5)} |
+     Format-List TimeCreated, Message
+   ```
+   `0xc0000005` usually means a graphics driver or a security/overlay product
+   (Radmin, RivaTuner, some antivirus DLLs) injected into `electron.exe`.
+3. **Force software rendering** — this bypasses most GPU driver crashes:
+   ```powershell
+   $env:WEBUI_ENABLE_GPU = "0"
+   npm run dev
+   ```
+4. **Fall back to the browser** — always works, regardless of the GPU or drivers:
+   ```bash
+   npm run backend
+   ```
 
 See [CHANGELOG.md](CHANGELOG.md) for release history. Licensed under [AGPL-3.0](LICENSE).
