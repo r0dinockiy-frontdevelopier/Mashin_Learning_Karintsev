@@ -9,6 +9,7 @@
   const SILENCE_THRESHOLD = 0.018
   const SILENCE_DURATION_MS = 1200
   const MIN_SPEECH_DURATION_MS = 350
+  const NO_SPEECH_TIMEOUT_MS = 7000
 
   let phase = $state<VoicePhase>('ready')
   let message = $state('Нажмите на круг и задайте вопрос голосом.')
@@ -33,8 +34,14 @@
   let frame: number | null = null
   let chunks: Blob[] = []
   let heardSpeechAt = 0
+  let speechStartedAt = 0
+  let speechDurationMs = 0
   let silenceStartedAt = 0
+  let noSpeechTimeout: number | null = null
   let finishing = false
+  let destroyed = false
+  let turnId = 0
+  let turnController: AbortController | null = null
 
   const setPhase = (next: VoicePhase, nextMessage: string) => {
     phase = next
@@ -47,8 +54,14 @@
     level = 0
   }
 
+  const clearNoSpeechTimeout = () => {
+    if (noSpeechTimeout !== null) window.clearTimeout(noSpeechTimeout)
+    noSpeechTimeout = null
+  }
+
   const stopInput = () => {
     stopLevelMonitor()
+    clearNoSpeechTimeout()
     if (recorder?.state === 'recording') {
       recorder.onstop = null
       recorder.stop()
@@ -60,6 +73,8 @@
     inputContext = null
     inputAnalyser = null
     heardSpeechAt = 0
+    speechStartedAt = 0
+    speechDurationMs = 0
     silenceStartedAt = 0
   }
 
@@ -88,8 +103,17 @@
 
     if (nextLevel >= SILENCE_THRESHOLD) {
       if (!heardSpeechAt) heardSpeechAt = now
+      if (!speechStartedAt) speechStartedAt = now
       silenceStartedAt = 0
-    } else if (heardSpeechAt && now - heardSpeechAt >= MIN_SPEECH_DURATION_MS) {
+    } else {
+      if (speechStartedAt) {
+        speechDurationMs += now - speechStartedAt
+        speechStartedAt = 0
+      }
+      if (speechDurationMs < MIN_SPEECH_DURATION_MS) {
+        frame = requestAnimationFrame(monitorInput)
+        return
+      }
       if (!silenceStartedAt) silenceStartedAt = now
       if (now - silenceStartedAt >= SILENCE_DURATION_MS) {
         void finishRecording()
@@ -205,25 +229,24 @@
     })
   }
 
-  const speak = async (text: string) => {
+  const speak = async (text: string, isCurrent: () => boolean) => {
     setPhase('speaking', 'Отвечаю голосом…')
     try {
       if (voiceId) {
         const result = await window.electronAPI.f5Speak?.(text, voiceId)
         if (result?.audioBase64) {
+          if (!isCurrent()) return
           const bytes = Uint8Array.from(atob(result.audioBase64), (character) => character.charCodeAt(0))
           await playAudio(new Blob([bytes], { type: result.mimeType ?? 'audio/wav' }))
           return
         }
       }
 
-      const response = await fetch('http://127.0.0.1:8091/speak', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ text })
-      })
-      if (!response.ok) throw new Error('Не удалось подготовить голосовой ответ.')
-      await playAudio(await response.blob())
+      const result = await window.electronAPI.speakText?.(text)
+      if (!result?.audioBase64) throw new Error('Не удалось подготовить голосовой ответ.')
+      if (!isCurrent()) return
+      const bytes = Uint8Array.from(atob(result.audioBase64), (character) => character.charCodeAt(0))
+      await playAudio(new Blob([bytes], { type: 'audio/wav' }))
     } catch (error) {
       throw new Error(error instanceof Error ? error.message : 'Не удалось воспроизвести голосовой ответ.')
     } finally {
@@ -234,7 +257,16 @@
   const finishRecording = async () => {
     if (finishing || !recorder) return
     finishing = true
+    const activeTurn = ++turnId
+    const controller = new AbortController()
+    turnController = controller
+    const isCurrent = () => !destroyed && activeTurn === turnId && !controller.signal.aborted
     stopLevelMonitor()
+    clearNoSpeechTimeout()
+    if (speechStartedAt) {
+      speechDurationMs += performance.now() - speechStartedAt
+      speechStartedAt = 0
+    }
     const audio = await recorderBlob()
     recorder = null
     stream?.getTracks().forEach((track) => track.stop())
@@ -243,28 +275,35 @@
     inputContext = null
     inputAnalyser = null
 
-    if (audio.size < 4096) {
-      finishing = false
+    if (speechDurationMs < MIN_SPEECH_DURATION_MS) {
+      if (isCurrent()) finishing = false
+      if (turnController === controller) turnController = null
+      speechDurationMs = 0
       setPhase('ready', 'Я не услышал речь. Нажмите круг и попробуйте ещё раз.')
       return
     }
 
     try {
+      if (!isCurrent()) return
       setPhase('thinking', 'Обрабатываю запрос…')
-      const transcript = await window.electronAPI.transcribeVoice?.(
+      const transcript = await window.electronAPI.transcribeLocalVoice?.(
         await audio.arrayBuffer(),
         undefined,
         audio.type.split(';', 1)[0]
       )
+      if (!isCurrent()) return
       const text = transcript?.text?.trim()
       if (!text) throw new Error('Пустой ответ распознавания.')
-      const answer = await requestVoiceTurn(text)
-      await speak(answer.text)
+      const answer = await requestVoiceTurn(text, { signal: controller.signal })
+      if (!isCurrent()) return
+      await speak(answer.text, isCurrent)
+      if (!isCurrent()) return
       setPhase('ready', 'Нажмите на круг, чтобы продолжить разговор.')
     } catch (error) {
-      setPhase('error', error instanceof Error ? error.message : 'Не удалось обработать голосовой запрос.')
+      if (isCurrent()) setPhase('error', error instanceof Error ? error.message : 'Не удалось обработать голосовой запрос.')
     } finally {
-      finishing = false
+      if (activeTurn === turnId) finishing = false
+      if (turnController === controller) turnController = null
     }
   }
 
@@ -290,8 +329,13 @@
       }
       recorder.start(250)
       heardSpeechAt = 0
+      speechStartedAt = 0
+      speechDurationMs = 0
       silenceStartedAt = 0
       setPhase('listening', 'Слушаю… Нажмите круг ещё раз, чтобы закончить.')
+      noSpeechTimeout = window.setTimeout(() => {
+        if (!heardSpeechAt) void finishRecording()
+      }, NO_SPEECH_TIMEOUT_MS)
       monitorInput()
     } catch {
       stopInput()
@@ -304,6 +348,9 @@
   })
 
   onDestroy(() => {
+    destroyed = true
+    turnId += 1
+    turnController?.abort()
     stopInput()
     stopOutput()
   })
@@ -316,7 +363,7 @@
     <p class="mt-3 max-w-lg text-white/60">Живой разговор с локальной моделью: распознанный текст и ответ остаются вне экрана.</p>
 
     <button
-      class:voice-orb-active={phase === 'listening' || phase === 'speaking'}
+      class:voice-orb-active={phase === 'listening' || phase === 'thinking' || phase === 'speaking'}
       class="voice-orb mt-12 grid h-56 w-56 place-items-center rounded-full border border-[#89c2ff]/70 bg-gradient-to-br from-[#2969d6] via-[#4c167e] to-[#18032f] shadow-[0_0_80px_rgba(78,131,255,0.32)] transition"
       style={`--voice-level: ${Math.max(0.02, level)}`}
       onclick={startRecording}

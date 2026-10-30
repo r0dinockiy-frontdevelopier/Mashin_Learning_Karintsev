@@ -204,7 +204,9 @@ const api = {
   speakText: (text: string) => ipcRenderer.invoke('speech:speak', text),
   stopSpeaking: () => ipcRenderer.invoke('speech:stop'),
   transcribeVoice: (audio: ArrayBuffer, token?: string, mimeType?: string) =>
-    ipcRenderer.invoke('voice:transcribe', audio, token, mimeType)
+    ipcRenderer.invoke('voice:transcribe', audio, token, mimeType),
+  transcribeLocalVoice: (audio: ArrayBuffer, token?: string, mimeType?: string) =>
+    ipcRenderer.invoke('voice:transcribe-local', audio, token, mimeType)
 }
 
 if (process.contextIsolated) {

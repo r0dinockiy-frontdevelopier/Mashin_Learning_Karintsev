@@ -9,16 +9,21 @@ export type VoiceTurnResult = {
   error?: string
 }
 
+export type VoiceTurnOptions = {
+  signal?: AbortSignal
+}
+
 const REQUEST_EVENT = 'roma:voice-turn'
 const RESULT_EVENT = 'roma:voice-turn-result'
 const REQUEST_TIMEOUT_MS = 180_000
 
 const createRequestId = () => crypto.randomUUID?.() ?? Math.random().toString(36).slice(2)
 
-export const requestVoiceTurn = (text: string): Promise<{ text: string }> => {
+export const requestVoiceTurn = (text: string, options: VoiceTurnOptions = {}): Promise<{ text: string }> => {
   const requestId = createRequestId()
 
   return new Promise((resolve, reject) => {
+    let timeout: number | null = null
     const onResult = (event: Event) => {
       const result = (event as CustomEvent<VoiceTurnResult>).detail
       if (!result || result.requestId !== requestId) return
@@ -34,17 +39,29 @@ export const requestVoiceTurn = (text: string): Promise<{ text: string }> => {
       resolve({ text: result.text })
     }
 
-    const timeout = window.setTimeout(() => {
+    const onAbort = () => {
+      cleanup()
+      reject(new DOMException('Голосовой запрос отменён.', 'AbortError'))
+    }
+
+    const cleanup = () => {
+      if (timeout !== null) window.clearTimeout(timeout)
+      window.removeEventListener(RESULT_EVENT, onResult)
+      options.signal?.removeEventListener('abort', onAbort)
+    }
+
+    if (options.signal?.aborted) {
+      onAbort()
+      return
+    }
+
+    timeout = window.setTimeout(() => {
       cleanup()
       reject(new Error('Чат пока не ответил. Повторите попытку.'))
     }, REQUEST_TIMEOUT_MS)
 
-    const cleanup = () => {
-      window.clearTimeout(timeout)
-      window.removeEventListener(RESULT_EVENT, onResult)
-    }
-
     window.addEventListener(RESULT_EVENT, onResult)
+    options.signal?.addEventListener('abort', onAbort, { once: true })
     window.dispatchEvent(new CustomEvent<VoiceTurnRequest>(REQUEST_EVENT, { detail: { requestId, text } }))
   })
 }

@@ -19,6 +19,16 @@
   let detecting = $state(false)
 
   const apiUrl = 'http://127.0.0.1:8092'
+  const groupedDetections = $derived.by(() => {
+    const groups = new Map<string, { count: number; confidence: number }>()
+    for (const detection of result?.detections ?? []) {
+      const group = groups.get(detection.label) ?? { count: 0, confidence: 0 }
+      group.count += 1
+      group.confidence = Math.max(group.confidence, detection.confidence)
+      groups.set(detection.label, group)
+    }
+    return [...groups.entries()].map(([label, group]) => ({ label, ...group }))
+  })
 
   const updateStatus = async () => {
     try {
@@ -145,8 +155,8 @@
         {#if result?.imageBase64}
           <img class="mt-5 max-h-[360px] w-full rounded-2xl object-contain" src={`data:image/png;base64,${result.imageBase64}`} alt="Изображение с выделенными объектами" />
           <div class="mt-5 flex flex-wrap gap-2">
-            {#each result.detections ?? [] as detection}
-              <span class="rounded-full border border-[#75b4ff]/45 bg-[#173770] px-3 py-1.5 text-sm">{detection.label} · {Math.round(detection.confidence * 100)}%</span>
+            {#each groupedDetections as detection}
+              <span class="rounded-full border border-[#75b4ff]/45 bg-[#173770] px-3 py-1.5 text-sm">{detection.label} × {detection.count} · до {Math.round(detection.confidence * 100)}%</span>
             {:else}
               <p class="rounded-2xl bg-[#0d2559] px-4 py-3 text-sm text-[#d7e9ff]">YOLO не обнаружил объектов на этом изображении.</p>
             {/each}

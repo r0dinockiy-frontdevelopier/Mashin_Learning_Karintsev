@@ -2355,16 +2355,17 @@ if (!gotTheLock) {
     const transcribeConversationAudio = async (
       audioBuffer: ArrayBuffer,
       rendererToken?: string,
-      audioMimeType?: string
+      audioMimeType?: string,
+      localOnly = false
     ) => {
       try {
-        const conn = await getDefaultConnection()
+        const conn = localOnly ? buildLocalConnection() : await getDefaultConnection()
         if (!conn) throw new Error('No connection configured. Set up a connection in Settings first.')
 
         const url = resolveConnectionUrl(conn)
 
         // Use stored auth token (relayed from webview), fall back to renderer-provided or contentWindow
-        let token = AUTH_TOKEN || rendererToken || ''
+        let token = localOnly ? rendererToken || '' : AUTH_TOKEN || rendererToken || ''
         if (!token) {
           // Scan all webContents to find the Open WebUI webview and read its token
           try {
@@ -2372,7 +2373,8 @@ if (!gotTheLock) {
             const allContents = wc.getAllWebContents()
             for (const contents of allContents) {
               try {
-                if (contents.getType() === 'webview' && !contents.isDestroyed()) {
+                const isLocalWebview = contents.session?.getPartition() === 'persist:connection-local'
+                if (contents.getType() === 'webview' && !contents.isDestroyed() && (!localOnly || isLocalWebview)) {
                   const t = await contents.executeJavaScript(
                     `localStorage.getItem('token') || ''`
                   )
@@ -2456,6 +2458,15 @@ if (!gotTheLock) {
       audioMimeType?: string
     ) => {
       return transcribeConversationAudio(audioBuffer, rendererToken, audioMimeType)
+    })
+
+    ipcMain.handle('voice:transcribe-local', async (
+      _event,
+      audioBuffer: ArrayBuffer,
+      rendererToken?: string,
+      audioMimeType?: string
+    ) => {
+      return transcribeConversationAudio(audioBuffer, rendererToken, audioMimeType, true)
     })
 
     // Voice input completed — deliver text to chat

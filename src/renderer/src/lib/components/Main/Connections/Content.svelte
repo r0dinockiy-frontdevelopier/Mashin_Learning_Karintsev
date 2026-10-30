@@ -80,6 +80,7 @@
 
   // Track webview loading per connection
   let webviewLoading: Map<string, boolean> = $state(new Map())
+  const webviewReady = new Set<string>()
 
   // Track webview load errors per connection
   let webviewErrors: Map<string, { code: number; description: string; url: string }> = $state(new Map())
@@ -132,16 +133,20 @@
 
     const unbindVoiceTurn = bindVoiceTurnWebview((request) => {
       const webview = document.querySelector(
-        `webview[partition="persist:connection-${activeConnectionId}"]`
+        'webview[partition="persist:connection-local"]'
       ) as any
-      if (!webview?.send || view !== 'connected' || webviewLoading.get(activeConnectionId)) {
+      if (!webview?.send || !openConnections.has('local') || webviewLoading.get('local') || !webviewReady.has('local')) {
         resolveVoiceTurn({ requestId: request.requestId, error: 'Чат ещё загружается. Повторите попытку.' })
         return
       }
-      webview.send('desktop:event', { type: 'roma:voice-turn', data: request })
+      try {
+        webview.send('desktop:event', { type: 'roma:voice-turn', data: request })
+      } catch {
+        resolveVoiceTurn({ requestId: request.requestId, error: 'Чат ещё загружается. Повторите попытку.' })
+      }
     })
 
-    const observer = new MutationObserver(() => {
+    const attachWebviewListeners = () => {
       const container = document.querySelector('.content-webview-container')
       if (!container) return
       const webviews = container.querySelectorAll('webview')
@@ -152,6 +157,7 @@
         if (!connId) return
 
         wv.addEventListener('dom-ready', () => {
+          webviewReady.add(connId)
           if (!browserFirst || !shouldApplyLocalBlueTheme(connId)) return
 
           wv.executeJavaScript(
@@ -164,6 +170,7 @@
 
         // Mark loading when navigation starts
         wv.addEventListener('did-start-loading', () => {
+          webviewReady.delete(connId)
           webviewLoading.set(connId, true)
           webviewLoading = new Map(webviewLoading)
         })
@@ -178,6 +185,7 @@
         wv.addEventListener('did-fail-load', (event: any) => {
           // Ignore sub-resource failures and aborted navigations (-3)
           if (event.errorCode === -3 || event.isMainFrame === false) return
+          webviewReady.delete(connId)
           webviewErrors.set(connId, {
             code: event.errorCode,
             description: event.errorDescription || 'Unknown error',
@@ -196,6 +204,7 @@
 
         // Renderer process crash
         wv.addEventListener('crashed', () => {
+          webviewReady.delete(connId)
           webviewErrors.set(connId, {
             code: -1,
             description: 'crashed',
@@ -332,11 +341,14 @@
           }
         })
       })
-    })
+    }
+
+    const observer = new MutationObserver(attachWebviewListeners)
 
     const target = document.querySelector('.content-webview-container')
     if (target) {
       observer.observe(target, { childList: true, subtree: true })
+      attachWebviewListeners()
     }
 
     return () => {

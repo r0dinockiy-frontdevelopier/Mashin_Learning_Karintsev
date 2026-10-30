@@ -15,6 +15,8 @@ test('RomaAI Foto workspace sends one local image to YOLO and renders the result
   assert.match(workspace, /apiUrl = 'http:\/\/127\.0\.0\.1:8092'/)
   assert.match(workspace, /fetch\(`\$\{apiUrl\}\/detect`/)
   assert.match(workspace, /imageBase64/)
+  assert.match(workspace, /groupedDetections/)
+  assert.match(workspace, /×/)
   assert.match(workspace, /YOLO не обнаружил объектов/)
   assert.match(preload, /getVisionStatus/)
   assert.match(preload, /installVision/)
