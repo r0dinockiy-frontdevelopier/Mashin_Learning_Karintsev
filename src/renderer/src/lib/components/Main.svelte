@@ -5,6 +5,7 @@
   import Connections from './Main/Connections.svelte'
   import Settings from './Main/Settings.svelte'
   import RomaShell from './RomaShell.svelte'
+  import RomaFotoWorkspace from './RomaFotoWorkspace.svelte'
   import type { RomaWorkspace } from '../roma/workspaces'
 
   let visible = $state(false)
@@ -42,13 +43,7 @@
         </div>
       </section>
     {:else if activeWorkspace === 'foto'}
-      <section class="flex h-full items-center justify-center bg-[#01031d] px-8 text-center" data-roma-workspace="foto" in:fade={{ duration: 140 }}>
-        <div>
-          <p class="text-sm uppercase tracking-[0.28em] text-[#7fc3ff]">RomaAI</p>
-          <h1 class="mt-3 text-4xl font-semibold">Foto</h1>
-          <p class="mt-3 text-white/60">Локальное распознавание готовится…</p>
-        </div>
-      </section>
+      <RomaFotoWorkspace />
     {:else if activeWorkspace === 'settings'}
       <section class="h-full overflow-hidden bg-[#01031d] p-6" data-roma-workspace="settings" in:fade={{ duration: 140 }}>
         <div class="h-full overflow-hidden rounded-[28px] border border-[#5593ed]/30 bg-[#081b48] shadow-2xl">

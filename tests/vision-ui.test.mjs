@@ -17,18 +17,19 @@ test('vision workspace has an explicit local-first detection flow', async () => 
   assert.match(source, /Устройство:/)
 })
 
-test('desktop shell opens vision through a narrow preload API', async () => {
+test('RomaAI Foto workspace starts vision through narrow local preload APIs', async () => {
   const preload = await readFile(new URL('../src/preload/index.ts', import.meta.url), 'utf8')
   const main = await readFile(new URL('../src/main/index.ts', import.meta.url), 'utf8')
-  const content = await readFile(
-    new URL('../src/renderer/src/lib/components/Main/Connections/Content.svelte', import.meta.url),
+  const workspace = await readFile(
+    new URL('../src/renderer/src/lib/components/RomaFotoWorkspace.svelte', import.meta.url),
     'utf8'
   )
 
-  assert.match(preload, /openVision/)
-  assert.match(main, /vision:open/)
-  assert.match(main, /createVisionWindow/)
-  assert.match(content, /openVision/)
+  assert.match(preload, /getVisionStatus/)
+  assert.match(preload, /installVision/)
+  assert.match(main, /vision:status/)
+  assert.match(main, /vision:install/)
+  assert.match(workspace, /data-roma-foto-workspace/)
 })
 
 test('chat photo attachment stays local and returns an annotated RomaWebUI response', async () => {

@@ -70,6 +70,8 @@ const api = {
   notification: (title: string, body: string) =>
     ipcRenderer.invoke('notification', { title, body }),
   openVision: () => ipcRenderer.invoke('vision:open'),
+  getVisionStatus: () => ipcRenderer.invoke('vision:status'),
+  installVision: () => ipcRenderer.invoke('vision:install'),
   openVoiceStudio: () => ipcRenderer.invoke('voice-studio:open'),
   getF5Settings: () => ipcRenderer.invoke('f5:settings'),
   getF5Voices: () => ipcRenderer.invoke('f5:voices'),
