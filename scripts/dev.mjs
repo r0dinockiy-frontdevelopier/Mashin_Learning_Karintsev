@@ -84,6 +84,21 @@ let backendProcess = null
 let ttsProcess = null
 let visionService = null
 
+// Only services started by this launcher are stored in these variables. This
+// lets a normal window close release their ports without touching an already
+// running backend that the user started separately.
+const stopManagedServices = () => {
+  try {
+    backendProcess?.kill()
+  } catch {}
+  try {
+    ttsProcess?.kill()
+  } catch {}
+  try {
+    visionService?.process?.kill()
+  } catch {}
+}
+
 async function waitForBackend() {
   if (await isBackendReady()) return
   if (!existsSync(backendScript)) {
@@ -195,6 +210,7 @@ try {
   await provisionRag()
 } catch (error) {
   clearInterval(watcher)
+  stopManagedServices()
   console.error(`\n[X] Не удалось запустить Open WebUI: ${error.message}`)
   process.exit(1)
 }
@@ -204,6 +220,7 @@ try {
 const evBin = resolveCli('electron-vite', 'electron-vite')
 if (!evBin) {
   clearInterval(watcher)
+  stopManagedServices()
   console.error('[X] Не найден electron-vite в node_modules — выполните npm install')
   process.exit(1)
 }
@@ -221,12 +238,14 @@ const child = isJsEntry
 
 child.on('error', (e) => {
   clearInterval(watcher)
+  stopManagedServices()
   console.error(`\n[X] Не удалось запустить electron-vite: ${e.message}`)
   process.exit(1)
 })
 
 child.on('exit', (code) => {
   clearInterval(watcher)
+  stopManagedServices()
   console.log('')
 
   const crashed = code !== 0 && code !== null
@@ -252,15 +271,7 @@ child.on('exit', (code) => {
 for (const sig of ['SIGINT', 'SIGTERM']) {
   process.on(sig, () => {
     clearInterval(watcher)
-    try {
-      backendProcess?.kill()
-    } catch {}
-    try {
-      ttsProcess?.kill()
-    } catch {}
-    try {
-      visionService?.process?.kill()
-    } catch {}
+    stopManagedServices()
     try {
       child.kill()
     } catch {}

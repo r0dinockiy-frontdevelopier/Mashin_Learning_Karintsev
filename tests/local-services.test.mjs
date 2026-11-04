@@ -23,3 +23,11 @@ test('desktop launcher starts vision but keeps F5-TTS lazy', async () => {
   assert.match(source, /f5-tts-service\.py/)
   assert.doesNotMatch(source, /await startF5Service\(\)/)
 })
+
+test('desktop launcher stops only the companion services it started when Electron closes normally', async () => {
+  const source = await readFile(new URL('../scripts/dev.mjs', import.meta.url), 'utf8')
+
+  assert.match(source, /const stopManagedServices = \(\) =>/)
+  assert.match(source, /child\.on\('exit',[\s\S]*stopManagedServices\(\)/)
+  assert.match(source, /visionService\?\.process\?\.kill\(\)/)
+})
