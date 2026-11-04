@@ -11,7 +11,12 @@
     getContentModeClass,
     shouldApplyLocalBlueTheme
   } from '../../../browser-first.mjs'
-  import { bindVoiceTurnWebview, resolveVoiceTurn } from '../../../roma/voice-turn-bridge'
+  import {
+    bindVoiceTranscriptionWebview,
+    bindVoiceTurnWebview,
+    resolveVoiceTranscription,
+    resolveVoiceTurn
+  } from '../../../roma/voice-turn-bridge'
 
   interface Props {
     sidebarOpen: boolean
@@ -143,6 +148,21 @@
         webview.send('desktop:event', { type: 'roma:voice-turn', data: request })
       } catch {
         resolveVoiceTurn({ requestId: request.requestId, error: 'Чат ещё загружается. Повторите попытку.' })
+      }
+    })
+
+    const unbindVoiceTranscription = bindVoiceTranscriptionWebview((request) => {
+      const webview = document.querySelector(
+        'webview[partition="persist:connection-local"]'
+      ) as any
+      if (!webview?.send || !openConnections.has('local') || webviewLoading.get('local') || !webviewReady.has('local')) {
+        resolveVoiceTranscription({ requestId: request.requestId, error: 'Чат ещё загружается. Повторите попытку.' })
+        return
+      }
+      try {
+        webview.send('desktop:event', { type: 'roma:voice-transcribe', data: request })
+      } catch {
+        resolveVoiceTranscription({ requestId: request.requestId, error: 'Чат ещё загружается. Повторите попытку.' })
       }
     })
 
@@ -314,6 +334,11 @@
               return
             }
 
+            if (payload.type === 'roma:voice-transcribe-result') {
+              resolveVoiceTranscription(payload.data)
+              return
+            }
+
             if (payload.type === 'theme:update') {
               const webuiTheme = payload.data?.theme ?? 'system'
 
@@ -355,6 +380,7 @@
     return () => {
       observer.disconnect()
       unbindVoiceTurn()
+      unbindVoiceTranscription()
     }
   })
 </script>

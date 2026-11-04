@@ -20,7 +20,7 @@ test('RomaAI Voice uses a transcript-free reactive microphone surface', async ()
   assert.match(workspace, /stopInput\(\)/)
   assert.match(workspace, /stopOutput\(\)/)
   assert.doesNotMatch(workspace, /127\.0\.0\.1:8091\/speak/)
-  assert.match(workspace, /transcribeLocalVoice/)
+  assert.match(workspace, /requestVoiceTranscription/)
   assert.match(workspace, /speakText/)
   assert.match(workspace, /NO_SPEECH_TIMEOUT_MS/)
   assert.match(workspace, /AbortController/)
@@ -46,6 +46,32 @@ test('Voice sends its turn through the already authenticated local chat', async 
   assert.match(preload, /voice:transcribe-local/)
   assert.match(preload, /getF5Status/)
   assert.match(preload, /installF5/)
+})
+
+test('Voice transcribes audio inside the authenticated local chat session instead of asking the desktop process for a token', async () => {
+  const [bridge, guest, content, workspace] = await Promise.all([
+    read('../src/renderer/src/lib/roma/voice-turn-bridge.ts'),
+    read('../src/preload/content-preload.ts'),
+    read('../src/renderer/src/lib/components/Main/Connections/Content.svelte'),
+    read('../src/renderer/src/lib/components/RomaVoiceWorkspace.svelte')
+  ])
+
+  assert.match(bridge, /requestVoiceTranscription/)
+  assert.match(bridge, /roma:voice-transcribe/)
+  assert.match(guest, /runRomaVoiceTranscription/)
+  assert.match(guest, /transcribeVoiceConversationAudio/)
+  assert.match(content, /bindVoiceTranscriptionWebview/)
+  assert.match(content, /roma:voice-transcribe-result/)
+  assert.match(workspace, /requestVoiceTranscription/)
+  assert.doesNotMatch(workspace, /transcribeLocalVoice/)
+})
+
+test('Voice settings expose an explicit audio-file picker and show the chosen filename', async () => {
+  const workspace = await read('../src/renderer/src/lib/components/RomaVoiceWorkspace.svelte')
+
+  assert.match(workspace, /Выбрать аудиофайл/)
+  assert.match(workspace, /sampleInput\?\.click\(\)/)
+  assert.match(workspace, /sampleFile\.name/)
 })
 
 test('the local Open WebUI guest relays its sign-in token before native Voice starts transcription', async () => {

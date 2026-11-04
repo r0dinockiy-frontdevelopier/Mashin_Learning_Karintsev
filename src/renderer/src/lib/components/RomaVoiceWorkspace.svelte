@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte'
-  import { requestVoiceTurn } from '../roma/voice-turn-bridge'
+  import { requestVoiceTranscription, requestVoiceTurn } from '../roma/voice-turn-bridge'
 
   type Voice = { id: string; name: string; durationSeconds?: number }
   type F5State = { ready?: boolean; installed?: boolean; device?: string; error?: string }
@@ -19,6 +19,7 @@
   let voiceId = $state<string | null>(null)
   let settingsOpen = $state(false)
   let sampleFile = $state<File | null>(null)
+  let sampleInput = $state<HTMLInputElement>()
   let consent = $state(false)
   let installing = $state(false)
   let uploading = $state(false)
@@ -286,10 +287,10 @@
     try {
       if (!isCurrent()) return
       setPhase('thinking', 'Обрабатываю запрос…')
-      const transcript = await window.electronAPI.transcribeLocalVoice?.(
+      const transcript = await requestVoiceTranscription(
         await audio.arrayBuffer(),
-        undefined,
-        audio.type.split(';', 1)[0]
+        audio.type.split(';', 1)[0] || 'audio/webm',
+        { signal: controller.signal }
       )
       if (!isCurrent()) return
       const text = transcript?.text?.trim()
@@ -413,7 +414,13 @@
           <div class="mt-5 rounded-2xl border border-dashed border-[#639de9]/55 bg-[#25064e]/60 p-4">
             <h3 class="font-semibold">Добавить голос</h3>
             <p class="mt-1 text-sm text-white/60">Выберите чистую запись речи на 5–30 секунд.</p>
-            <input class="mt-4 block w-full text-sm" type="file" accept="audio/wav,audio/mpeg,audio/flac,audio/ogg" onchange={(event) => (sampleFile = (event.currentTarget as HTMLInputElement).files?.item(0) ?? null)} />
+            <input bind:this={sampleInput} class="sr-only" type="file" accept="audio/wav,audio/mpeg,audio/flac,audio/ogg" onchange={(event) => (sampleFile = (event.currentTarget as HTMLInputElement).files?.item(0) ?? null)} />
+            <div class="mt-4 flex flex-wrap items-center gap-3">
+              <button class="rounded-xl border border-[#5ba6ff] bg-[#174783] px-4 py-2 text-sm font-semibold" type="button" onclick={() => sampleInput?.click()}>
+                Выбрать аудиофайл
+              </button>
+              <span class="text-sm text-white/70">{sampleFile ? `Выбран: ${sampleFile.name}` : 'Файл пока не выбран'}</span>
+            </div>
             <label class="mt-4 flex gap-3 text-sm text-white/80">
               <input bind:checked={consent} type="checkbox" />
               <span>Подтверждаю согласие человека на локальное использование этого образца голоса.</span>
