@@ -54,6 +54,14 @@ test('chat composer exposes one local voice panel with narrow F5 bridge events',
   assert.doesNotMatch(connectionContent, /setF5Voice\?\.\(requestData\)/)
 })
 
+test('desktop bridge preserves the audio MIME type when it uploads a local F5 sample', async () => {
+  const main = await readFile(new URL('../src/main/index.ts', import.meta.url), 'utf8')
+
+  assert.match(main, /const uploadMimeType =/)
+  assert.match(main, /new Blob\(\[Buffer\.from\(audio\)\], \{ type: uploadMimeType \}\)/)
+  assert.match(main, /audio\/ogg/)
+})
+
 test('chat voice settings do not duplicate and keep Piper as the safe fallback', async () => {
   const contentPreload = await readFile(new URL('../src/preload/content-preload.ts', import.meta.url), 'utf8')
 

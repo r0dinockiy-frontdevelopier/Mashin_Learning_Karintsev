@@ -74,6 +74,23 @@ test('Voice settings expose an explicit audio-file picker and show the chosen fi
   assert.match(workspace, /sampleFile\.name/)
 })
 
+test('Voice records, previews, and safely cleans up a personal voice sample', async () => {
+  const workspace = await read('../src/renderer/src/lib/components/RomaVoiceWorkspace.svelte')
+
+  assert.match(workspace, /startSampleRecording/)
+  assert.match(workspace, /stopSampleRecording/)
+  assert.match(workspace, /sampleRecorder/)
+  assert.match(workspace, /SAMPLE_MIN_DURATION_MS/)
+  assert.match(workspace, /SAMPLE_MAX_DURATION_MS/)
+  assert.match(workspace, /Записать образец/)
+  assert.match(workspace, /Остановить запись/)
+  assert.match(workspace, /Прослушать образец/)
+  assert.match(workspace, /sampleElapsedSeconds/)
+  assert.match(workspace, /Запись: \{sampleElapsedSeconds\} сек\./)
+  assert.match(workspace, /URL\.revokeObjectURL\(samplePreviewUrl\)/)
+  assert.match(workspace, /stopSampleRecording\(true\)/)
+})
+
 test('the local Open WebUI guest relays its sign-in token before native Voice starts transcription', async () => {
   const [guest, content, main] = await Promise.all([
     read('../src/preload/content-preload.ts'),

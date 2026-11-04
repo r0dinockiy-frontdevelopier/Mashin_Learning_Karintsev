@@ -10,6 +10,8 @@
   const SILENCE_DURATION_MS = 1200
   const MIN_SPEECH_DURATION_MS = 350
   const NO_SPEECH_TIMEOUT_MS = 7000
+  const SAMPLE_MIN_DURATION_MS = 5_000
+  const SAMPLE_MAX_DURATION_MS = 30_000
 
   let phase = $state<VoicePhase>('ready')
   let message = $state('Нажмите на круг и задайте вопрос голосом.')
@@ -20,6 +22,16 @@
   let settingsOpen = $state(false)
   let sampleFile = $state<File | null>(null)
   let sampleInput = $state<HTMLInputElement>()
+  let sampleRecorder: MediaRecorder | null = null
+  let sampleStream: MediaStream | null = null
+  let sampleChunks: Blob[] = []
+  let sampleStartedAt = 0
+  let sampleStopTimer: number | null = null
+  let sampleElapsedTimer: number | null = null
+  let sampleRecording = $state(false)
+  let sampleElapsedSeconds = $state(0)
+  let samplePreviewUrl = $state<string | null>(null)
+  let samplePreviewAudio = $state<HTMLAudioElement>()
   let consent = $state(false)
   let installing = $state(false)
   let uploading = $state(false)
@@ -58,6 +70,20 @@
   const clearNoSpeechTimeout = () => {
     if (noSpeechTimeout !== null) window.clearTimeout(noSpeechTimeout)
     noSpeechTimeout = null
+  }
+
+  const clearSamplePreview = () => {
+    samplePreviewAudio?.pause()
+    if (samplePreviewUrl) URL.revokeObjectURL(samplePreviewUrl)
+    samplePreviewUrl = null
+  }
+
+  const clearSampleStopTimer = () => {
+    if (sampleStopTimer !== null) window.clearTimeout(sampleStopTimer)
+    sampleStopTimer = null
+    if (sampleElapsedTimer !== null) window.clearInterval(sampleElapsedTimer)
+    sampleElapsedTimer = null
+    sampleElapsedSeconds = 0
   }
 
   const stopInput = () => {
@@ -193,12 +219,89 @@
         return
       }
       sampleFile = null
+      clearSamplePreview()
       consent = false
       await chooseVoice(result.voice.id)
       await refreshVoices()
       message = 'Личный голос сохранён и выбран для ответов.'
     } finally {
       uploading = false
+    }
+  }
+
+  const selectSampleFile = (event: Event) => {
+    clearSamplePreview()
+    sampleFile = (event.currentTarget as HTMLInputElement).files?.item(0) ?? null
+  }
+
+  const stopSampleRecording = async (discard = false) => {
+    const currentRecorder = sampleRecorder
+    if (!currentRecorder) return
+
+    clearSampleStopTimer()
+    sampleRecorder = null
+    const currentStream = sampleStream
+    sampleStream = null
+    const durationMs = Date.now() - sampleStartedAt
+    const audio = await new Promise<Blob>((resolve) => {
+      currentRecorder.onstop = () => resolve(new Blob(sampleChunks, { type: currentRecorder.mimeType || 'audio/ogg' }))
+      currentRecorder.stop()
+    })
+    currentStream?.getTracks().forEach((track) => track.stop())
+    sampleRecording = false
+    sampleChunks = []
+
+    if (discard || destroyed) return
+    if (durationMs < SAMPLE_MIN_DURATION_MS) {
+      message = 'Образец слишком короткий. Запишите не менее 5 секунд речи.'
+      return
+    }
+    if (!audio.size) {
+      message = 'Не удалось записать образец. Проверьте микрофон и повторите попытку.'
+      return
+    }
+
+    clearSamplePreview()
+    const mimeType = audio.type.split(';', 1)[0] || 'audio/ogg'
+    const extension = mimeType === 'audio/ogg' ? 'ogg' : 'webm'
+    sampleFile = new File([audio], `my-voice-${Date.now()}.${extension}`, { type: mimeType })
+    samplePreviewUrl = URL.createObjectURL(audio)
+    message = durationMs >= SAMPLE_MAX_DURATION_MS
+      ? 'Запись остановлена через 30 секунд. Прослушайте образец и сохраните его.'
+      : 'Образец записан. Прослушайте его и сохраните, если всё звучит хорошо.'
+  }
+
+  const startSampleRecording = async () => {
+    if (sampleRecording) return
+    if (!MediaRecorder.isTypeSupported('audio/ogg;codecs=opus')) {
+      message = 'Этот браузер не поддерживает запись OGG. Выберите готовый аудиофайл.'
+      return
+    }
+
+    try {
+      const nextStream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      const nextRecorder = new MediaRecorder(nextStream, { mimeType: 'audio/ogg;codecs=opus' })
+      sampleStream = nextStream
+      sampleRecorder = nextRecorder
+      sampleChunks = []
+      sampleStartedAt = Date.now()
+      sampleElapsedSeconds = 0
+      nextRecorder.ondataavailable = (event) => {
+        if (event.data.size > 0) sampleChunks.push(event.data)
+      }
+      nextRecorder.start(250)
+      sampleRecording = true
+      message = 'Записываю образец. Говорите спокойно 5–30 секунд, затем нажмите «Остановить запись». '
+      sampleElapsedTimer = window.setInterval(() => {
+        sampleElapsedSeconds = Math.min(30, Math.floor((Date.now() - sampleStartedAt) / 1_000))
+      }, 250)
+      sampleStopTimer = window.setTimeout(() => void stopSampleRecording(), SAMPLE_MAX_DURATION_MS)
+    } catch {
+      sampleStream?.getTracks().forEach((track) => track.stop())
+      sampleStream = null
+      sampleRecorder = null
+      sampleRecording = false
+      message = 'Микрофон недоступен для записи образца. Разрешите доступ и повторите попытку.'
     }
   }
 
@@ -352,6 +455,8 @@
     destroyed = true
     turnId += 1
     turnController?.abort()
+    void stopSampleRecording(true)
+    clearSamplePreview()
     stopInput()
     stopOutput()
   })
@@ -414,13 +519,25 @@
           <div class="mt-5 rounded-2xl border border-dashed border-[#639de9]/55 bg-[#25064e]/60 p-4">
             <h3 class="font-semibold">Добавить голос</h3>
             <p class="mt-1 text-sm text-white/60">Выберите чистую запись речи на 5–30 секунд.</p>
-            <input bind:this={sampleInput} class="sr-only" type="file" accept="audio/wav,audio/mpeg,audio/flac,audio/ogg" onchange={(event) => (sampleFile = (event.currentTarget as HTMLInputElement).files?.item(0) ?? null)} />
+            <input bind:this={sampleInput} class="sr-only" type="file" accept="audio/wav,audio/mpeg,audio/flac,audio/ogg" onchange={selectSampleFile} />
             <div class="mt-4 flex flex-wrap items-center gap-3">
               <button class="rounded-xl border border-[#5ba6ff] bg-[#174783] px-4 py-2 text-sm font-semibold" type="button" onclick={() => sampleInput?.click()}>
                 Выбрать аудиофайл
               </button>
+              <button class="rounded-xl border border-[#8d70ff] bg-[#3b146a] px-4 py-2 text-sm font-semibold disabled:opacity-50" type="button" onclick={() => sampleRecording ? void stopSampleRecording() : void startSampleRecording()} disabled={uploading}>
+                {sampleRecording ? 'Остановить запись' : 'Записать образец'}
+              </button>
               <span class="text-sm text-white/70">{sampleFile ? `Выбран: ${sampleFile.name}` : 'Файл пока не выбран'}</span>
             </div>
+            {#if sampleRecording}
+              <p class="mt-3 text-sm text-[#c9b5ff]">● Запись: {sampleElapsedSeconds} сек. из 30 сек.</p>
+            {/if}
+            {#if samplePreviewUrl}
+              <div class="mt-4 rounded-xl border border-[#639de9]/35 bg-[#061738] p-3">
+                <p class="text-sm font-medium">Прослушать образец</p>
+                <audio bind:this={samplePreviewAudio} class="mt-2 w-full" controls src={samplePreviewUrl}></audio>
+              </div>
+            {/if}
             <label class="mt-4 flex gap-3 text-sm text-white/80">
               <input bind:checked={consent} type="checkbox" />
               <span>Подтверждаю согласие человека на локальное использование этого образца голоса.</span>

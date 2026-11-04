@@ -1927,7 +1927,15 @@ if (!gotTheLock) {
       if (!state.ready) return { error: state.error ?? 'Сначала установите F5-TTS.' }
       try {
         const form = new FormData()
-        form.append('audio', new Blob([Buffer.from(audio)]), name || 'reference.wav')
+        const filename = name || 'reference.wav'
+        const extension = filename.split('.').pop()?.toLowerCase()
+        const uploadMimeType = ({
+          wav: 'audio/wav',
+          mp3: 'audio/mpeg',
+          flac: 'audio/flac',
+          ogg: 'audio/ogg'
+        } as Record<string, string>)[extension ?? ''] ?? 'audio/wav'
+        form.append('audio', new Blob([Buffer.from(audio)], { type: uploadMimeType }), filename)
         form.append('transcript', transcript || '')
         const response = await fetch(`${F5_URL}/voices`, { method: 'POST', body: form, signal: AbortSignal.timeout(30_000) })
         const body = await response.json().catch(() => null)
