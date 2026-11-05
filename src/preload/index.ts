@@ -74,6 +74,10 @@ const api = {
   installVision: () => ipcRenderer.invoke('vision:install'),
   detectVision: (image: ArrayBuffer, filename?: string, mimeType?: string) =>
     ipcRenderer.invoke('vision:detect', image, filename, mimeType),
+  getVideoStatus: () => ipcRenderer.invoke('video:status'),
+  installVideo: () => ipcRenderer.invoke('video:install'),
+  generateLipSyncVideo: (image: ArrayBuffer, filename: string, mimeType: string, text: string) =>
+    ipcRenderer.invoke('video:generate', image, filename, mimeType, text),
   openVoiceStudio: () => ipcRenderer.invoke('voice-studio:open'),
   getF5Status: () => ipcRenderer.invoke('f5:status'),
   installF5: () => ipcRenderer.invoke('f5:install'),

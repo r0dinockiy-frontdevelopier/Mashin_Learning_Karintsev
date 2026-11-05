@@ -1,4 +1,4 @@
-export type RomaWorkspace = 'chat' | 'voice' | 'foto' | 'settings'
+export type RomaWorkspace = 'chat' | 'voice' | 'foto' | 'video' | 'settings'
 
 export type RomaNavItem = {
   id: RomaWorkspace
@@ -8,5 +8,6 @@ export type RomaNavItem = {
 export const ROMA_NAV_ITEMS: RomaNavItem[] = [
   { id: 'chat', label: 'Chat' },
   { id: 'voice', label: 'Voice' },
-  { id: 'foto', label: 'Foto' }
+  { id: 'foto', label: 'Foto' },
+  { id: 'video', label: 'Video' }
 ]

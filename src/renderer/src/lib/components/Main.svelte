@@ -6,6 +6,7 @@
   import Settings from './Main/Settings.svelte'
   import RomaShell from './RomaShell.svelte'
   import RomaFotoWorkspace from './RomaFotoWorkspace.svelte'
+  import RomaVideoWorkspace from './RomaVideoWorkspace.svelte'
   import RomaVoiceWorkspace from './RomaVoiceWorkspace.svelte'
   import type { RomaWorkspace } from '../roma/workspaces'
 
@@ -39,6 +40,8 @@
       <RomaVoiceWorkspace />
     {:else if activeWorkspace === 'foto'}
       <RomaFotoWorkspace />
+    {:else if activeWorkspace === 'video'}
+      <RomaVideoWorkspace />
     {:else if activeWorkspace === 'settings'}
       <section class="h-full overflow-hidden bg-[#01031d] p-6" data-roma-workspace="settings" in:fade={{ duration: 140 }}>
         <div class="h-full overflow-hidden rounded-[28px] border border-[#5593ed]/30 bg-[#081b48] shadow-2xl">

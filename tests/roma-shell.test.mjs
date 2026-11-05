@@ -4,10 +4,10 @@ import test from 'node:test'
 
 const readOrEmpty = async (url) => readFile(url, 'utf8').catch(() => '')
 
-test('RomaAI defines the four workspace navigation contract', async () => {
+test('RomaAI defines the five workspace navigation contract', async () => {
   const source = await readOrEmpty(new URL('../src/renderer/src/lib/roma/workspaces.ts', import.meta.url))
 
-  assert.match(source, /'chat' \| 'voice' \| 'foto' \| 'settings'/)
+  assert.match(source, /'chat' \| 'voice' \| 'foto' \| 'video' \| 'settings'/)
   assert.match(source, /ROMA_NAV_ITEMS/)
 })
 
@@ -21,7 +21,7 @@ test('RomaAI voice bridge sends bounded request and reply events', async () => {
   assert.match(source, /180_000/)
 })
 
-test('RomaAI shell keeps the local chat alive behind four workspace views', async () => {
+test('RomaAI shell keeps the local chat alive behind five workspace views', async () => {
   const [main, shell, workspaces, connections, content] = await Promise.all([
     readOrEmpty(new URL('../src/renderer/src/lib/components/Main.svelte', import.meta.url)),
     readOrEmpty(new URL('../src/renderer/src/lib/components/RomaShell.svelte', import.meta.url)),
@@ -34,12 +34,14 @@ test('RomaAI shell keeps the local chat alive behind four workspace views', asyn
   assert.match(main, /RomaShell/)
   assert.match(main, /RomaVoiceWorkspace/)
   assert.match(main, /RomaFotoWorkspace/)
+  assert.match(main, /RomaVideoWorkspace/)
   assert.match(main, /Settings/)
   assert.doesNotMatch(main, /openInBrowser/)
   assert.match(shell, /RomaAI/)
   assert.match(workspaces, /Chat/)
   assert.match(workspaces, /Voice/)
   assert.match(workspaces, /Foto/)
+  assert.match(workspaces, /Video/)
   assert.match(shell, /Settings/)
   assert.match(connections, /isChatWorkspace/)
   assert.match(content, /isChatWorkspace/)

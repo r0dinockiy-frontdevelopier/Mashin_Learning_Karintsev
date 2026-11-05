@@ -263,6 +263,8 @@ let visionProcess: ReturnType<typeof spawn> | null = null
 let visionInstallation: Promise<{ ready: boolean; installNeeded?: boolean; error?: string }> | null = null
 let f5Process: ReturnType<typeof spawn> | null = null
 let f5Installation: Promise<{ ready: boolean; installed?: boolean; device?: string; error?: string }> | null = null
+let videoProcess: ReturnType<typeof spawn> | null = null
+let videoInstallation: Promise<{ ready: boolean; installNeeded?: boolean; error?: string }> | null = null
 
 const VISION_PORT = 8092
 const VISION_URL = `http://127.0.0.1:${VISION_PORT}`
@@ -421,6 +423,77 @@ const installF5Service = async (): Promise<{ ready: boolean; installed?: boolean
     }
   })()
   return f5Installation
+}
+
+const VIDEO_PORT = 8094
+const VIDEO_URL = `http://127.0.0.1:${VIDEO_PORT}`
+const getVideoPythonPath = () =>
+  join(process.env.APPDATA ?? app.getPath('appData'), 'open-webui', 'wav2lip-python', 'Scripts', 'python.exe')
+const getVideoScriptPath = () => getCompanionScriptPath('wav2lip-service.py')
+const getVideoBootstrapPath = () => getCompanionScriptPath('wav2lip-bootstrap.py')
+
+const videoHealth = async (): Promise<any | null> => {
+  try {
+    const response = await fetch(`${VIDEO_URL}/health`, { signal: AbortSignal.timeout(1_500) })
+    if (!response.ok) return null
+    const payload = await response.json()
+    return payload?.ready ? payload : null
+  } catch {
+    return null
+  }
+}
+
+const startVideoService = async (): Promise<{ ready: boolean; installNeeded?: boolean; device?: string; error?: string }> => {
+  const available = await videoHealth()
+  if (available) return { ready: true, device: available.device }
+  const python = getVideoPythonPath()
+  const script = getVideoScriptPath()
+  if (!existsSync(python)) return { ready: false, installNeeded: true }
+  if (!existsSync(script)) return { ready: false, error: 'Не найден локальный файл Video-сервиса.' }
+
+  if (!videoProcess || videoProcess.killed) {
+    videoProcess = spawn(python, [script], {
+      cwd: app.getAppPath(),
+      env: { ...process.env, ROMAWEBUI_SERVICE_HOST: '127.0.0.1', ROMAWEBUI_SERVICE_PORT: String(VIDEO_PORT) },
+      stdio: 'ignore',
+      windowsHide: true
+    })
+    videoProcess.once('exit', () => {
+      videoProcess = null
+    })
+  }
+
+  for (let attempt = 0; attempt < 120; attempt++) {
+    const state = await videoHealth()
+    if (state) return { ready: true, device: state.device }
+    await new Promise((resolve) => setTimeout(resolve, 250))
+  }
+  return { ready: false, error: 'Локальный Video-сервис не запустился.' }
+}
+
+const installVideoService = async (): Promise<{ ready: boolean; installNeeded?: boolean; error?: string }> => {
+  if (videoInstallation) return videoInstallation
+  videoInstallation = (async () => {
+    const appPython = join(getInstallDir(), 'python', 'python.exe')
+    const bootstrap = getVideoBootstrapPath()
+    if (!existsSync(appPython) || !existsSync(bootstrap)) {
+      return { ready: false, error: 'Не найдено окружение RomaAI для установки Video.' }
+    }
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const child = spawn(appPython, [bootstrap], { cwd: app.getAppPath(), stdio: 'ignore', windowsHide: true })
+        child.once('error', reject)
+        child.once('exit', (code) => code === 0 ? resolve() : reject(new Error(`Video bootstrap exited with ${code}`)))
+      })
+      return await startVideoService()
+    } catch (error) {
+      log.error('video:install failed', error)
+      return { ready: false, error: 'Не удалось подготовить Wav2Lip. Проверьте интернет и свободное место на диске.' }
+    } finally {
+      videoInstallation = null
+    }
+  })()
+  return videoInstallation
 }
 
 /**
@@ -1881,6 +1954,57 @@ if (!gotTheLock) {
       }
     })
 
+    ipcMain.handle('video:status', () => startVideoService())
+    ipcMain.handle('video:install', () => installVideoService())
+    ipcMain.handle('video:generate', async (
+      _event,
+      imageBuffer: ArrayBuffer,
+      filename = 'portrait.jpg',
+      mimeType = 'image/jpeg',
+      text = ''
+    ) => {
+      const cleanText = String(text).trim()
+      if (!cleanText || cleanText.length > 300) {
+        throw new Error('Введите фразу длиной от 1 до 300 символов.')
+      }
+      const status = await startVideoService()
+      if (!status.ready) {
+        throw new Error(status.error ?? 'Wav2Lip ещё не установлен. Нажмите «Подготовить Video».')
+      }
+
+      const safeName = String(filename).replace(/[^a-zA-Z0-9._-]/g, '_') || 'portrait.jpg'
+      const safeMimeType = String(mimeType).startsWith('image/') ? mimeType : 'image/jpeg'
+      try {
+        const speech = await fetch('http://127.0.0.1:8091/speak', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ text: cleanText }),
+          signal: AbortSignal.timeout(120_000)
+        })
+        if (!speech.ok) throw new Error('Локальная озвучка не подготовила аудио для видео.')
+        const audio = await speech.arrayBuffer()
+        const form = new FormData()
+        form.append('image', new Blob([imageBuffer], { type: safeMimeType }), safeName)
+        form.append('audio', new Blob([audio], { type: 'audio/wav' }), 'speech.wav')
+        form.append('text', cleanText)
+        const response = await fetch(`${VIDEO_URL}/generate`, {
+          method: 'POST',
+          body: form,
+          signal: AbortSignal.timeout(310_000)
+        })
+        if (!response.ok) {
+          const payload = await response.json().catch(() => null)
+          throw new Error(payload?.detail ?? 'Wav2Lip не создал видео.')
+        }
+        const video = Buffer.from(await response.arrayBuffer())
+        if (video.length < 1_000) throw new Error('Wav2Lip вернул пустое видео.')
+        return { videoBase64: video.toString('base64'), mimeType: 'video/mp4', device: status.device }
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : ''
+        throw new Error(detail || 'Не удалось создать локальное видео.')
+      }
+    })
+
     ipcMain.handle('voice-studio:open', () => {
       createVoiceStudioWindow()
       return true
@@ -2941,6 +3065,8 @@ if (!gotTheLock) {
     voiceStudioWindow = null
     try { f5Process?.kill() } catch {}
     f5Process = null
+    try { videoProcess?.kill() } catch {}
+    videoProcess = null
     tray?.destroy()
     tray = null
   })
