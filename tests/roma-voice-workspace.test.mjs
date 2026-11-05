@@ -20,7 +20,8 @@ test('RomaAI Voice uses a transcript-free reactive microphone surface', async ()
   assert.match(workspace, /stopInput\(\)/)
   assert.match(workspace, /stopOutput\(\)/)
   assert.doesNotMatch(workspace, /127\.0\.0\.1:8091\/speak/)
-  assert.match(workspace, /requestVoiceTranscription/)
+  assert.match(workspace, /transcribeLocalVoice/)
+  assert.doesNotMatch(workspace, /requestVoiceTranscription/)
   assert.match(workspace, /speakText/)
   assert.match(workspace, /NO_SPEECH_TIMEOUT_MS/)
   assert.match(workspace, /AbortController/)
@@ -48,22 +49,18 @@ test('Voice sends its turn through the already authenticated local chat', async 
   assert.match(preload, /installF5/)
 })
 
-test('Voice transcribes audio inside the authenticated local chat session instead of asking the desktop process for a token', async () => {
-  const [bridge, guest, content, workspace] = await Promise.all([
-    read('../src/renderer/src/lib/roma/voice-turn-bridge.ts'),
-    read('../src/preload/content-preload.ts'),
-    read('../src/renderer/src/lib/components/Main/Connections/Content.svelte'),
-    read('../src/renderer/src/lib/components/RomaVoiceWorkspace.svelte')
+test('Voice transcribes through the local native bridge and obtains its own local token if the hidden chat is not signed in', async () => {
+  const [workspace, main] = await Promise.all([
+    read('../src/renderer/src/lib/components/RomaVoiceWorkspace.svelte'),
+    read('../src/main/index.ts')
   ])
 
-  assert.match(bridge, /requestVoiceTranscription/)
-  assert.match(bridge, /roma:voice-transcribe/)
-  assert.match(guest, /runRomaVoiceTranscription/)
-  assert.match(guest, /transcribeVoiceConversationAudio/)
-  assert.match(content, /bindVoiceTranscriptionWebview/)
-  assert.match(content, /roma:voice-transcribe-result/)
-  assert.match(workspace, /requestVoiceTranscription/)
-  assert.doesNotMatch(workspace, /transcribeLocalVoice/)
+  assert.match(workspace, /window\.electronAPI\.transcribeLocalVoice/)
+  assert.match(workspace, /await audio\.arrayBuffer\(\),\s*undefined/)
+  assert.doesNotMatch(workspace, /requestVoiceTranscription/)
+  assert.match(main, /api\/v1\/auths\/signin/)
+  assert.match(main, /email:\s*'admin@localhost'/)
+  assert.match(main, /localOnly/)
 })
 
 test('Voice settings expose an explicit audio-file picker and show the chosen filename', async () => {
@@ -89,6 +86,16 @@ test('Voice records, previews, and safely cleans up a personal voice sample', as
   assert.match(workspace, /Запись: \{sampleElapsedSeconds\} сек\./)
   assert.match(workspace, /URL\.revokeObjectURL\(samplePreviewUrl\)/)
   assert.match(workspace, /stopSampleRecording\(true\)/)
+})
+
+test('Voice records a personal sample with a supported codec and converts WebM to WAV', async () => {
+  const workspace = await read('../src/renderer/src/lib/components/RomaVoiceWorkspace.svelte')
+
+  assert.match(workspace, /getSampleRecorderMimeType/)
+  assert.match(workspace, /audio\/webm;codecs=opus/)
+  assert.match(workspace, /audioBufferToWav/)
+  assert.match(workspace, /decodeAudioData/)
+  assert.doesNotMatch(workspace, /Этот браузер не поддерживает запись OGG/)
 })
 
 test('the local Open WebUI guest relays its sign-in token before native Voice starts transcription', async () => {

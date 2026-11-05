@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte'
-  import { requestVoiceTranscription, requestVoiceTurn } from '../roma/voice-turn-bridge'
+  import { requestVoiceTurn } from '../roma/voice-turn-bridge'
 
   type Voice = { id: string; name: string; durationSeconds?: number }
   type F5State = { ready?: boolean; installed?: boolean; device?: string; error?: string }
@@ -84,6 +84,67 @@
     if (sampleElapsedTimer !== null) window.clearInterval(sampleElapsedTimer)
     sampleElapsedTimer = null
     sampleElapsedSeconds = 0
+  }
+
+  const getSampleRecorderMimeType = () => [
+    'audio/ogg;codecs=opus',
+    'audio/webm;codecs=opus',
+    'audio/webm'
+  ].find((mimeType) => MediaRecorder.isTypeSupported(mimeType))
+
+  const audioBufferToWav = (audio: AudioBuffer) => {
+    const channelCount = Math.max(1, audio.numberOfChannels)
+    const frameCount = audio.length
+    const bytesPerSample = 2
+    const dataSize = frameCount * channelCount * bytesPerSample
+    const output = new ArrayBuffer(44 + dataSize)
+    const view = new DataView(output)
+    const writeText = (offset: number, value: string) => {
+      for (let index = 0; index < value.length; index += 1) view.setUint8(offset + index, value.charCodeAt(index))
+    }
+
+    writeText(0, 'RIFF')
+    view.setUint32(4, 36 + dataSize, true)
+    writeText(8, 'WAVE')
+    writeText(12, 'fmt ')
+    view.setUint32(16, 16, true)
+    view.setUint16(20, 1, true)
+    view.setUint16(22, channelCount, true)
+    view.setUint32(24, audio.sampleRate, true)
+    view.setUint32(28, audio.sampleRate * channelCount * bytesPerSample, true)
+    view.setUint16(32, channelCount * bytesPerSample, true)
+    view.setUint16(34, 16, true)
+    writeText(36, 'data')
+    view.setUint32(40, dataSize, true)
+
+    let offset = 44
+    for (let frameIndex = 0; frameIndex < frameCount; frameIndex += 1) {
+      for (let channelIndex = 0; channelIndex < channelCount; channelIndex += 1) {
+        const sample = Math.max(-1, Math.min(1, audio.getChannelData(channelIndex)[frameIndex] ?? 0))
+        view.setInt16(offset, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true)
+        offset += bytesPerSample
+      }
+    }
+    return new Blob([output], { type: 'audio/wav' })
+  }
+
+  const normaliseSampleAudio = async (audio: Blob) => {
+    const mimeType = audio.type.split(';', 1)[0].toLowerCase()
+    if (mimeType !== 'audio/webm') {
+      return {
+        audio,
+        mimeType: mimeType || 'audio/ogg',
+        extension: mimeType === 'audio/ogg' ? 'ogg' : 'wav'
+      }
+    }
+
+    const context = new AudioContext()
+    try {
+      const decoded = await context.decodeAudioData(await audio.arrayBuffer())
+      return { audio: audioBufferToWav(decoded), mimeType: 'audio/wav', extension: 'wav' }
+    } finally {
+      await context.close().catch(() => {})
+    }
   }
 
   const stopInput = () => {
@@ -261,11 +322,17 @@
       return
     }
 
+    let normalised: { audio: Blob; mimeType: string; extension: string }
+    try {
+      normalised = await normaliseSampleAudio(audio)
+    } catch {
+      message = 'Не удалось подготовить записанный образец. Попробуйте ещё раз или выберите WAV, MP3, FLAC либо OGG.'
+      return
+    }
+
     clearSamplePreview()
-    const mimeType = audio.type.split(';', 1)[0] || 'audio/ogg'
-    const extension = mimeType === 'audio/ogg' ? 'ogg' : 'webm'
-    sampleFile = new File([audio], `my-voice-${Date.now()}.${extension}`, { type: mimeType })
-    samplePreviewUrl = URL.createObjectURL(audio)
+    sampleFile = new File([normalised.audio], `my-voice-${Date.now()}.${normalised.extension}`, { type: normalised.mimeType })
+    samplePreviewUrl = URL.createObjectURL(normalised.audio)
     message = durationMs >= SAMPLE_MAX_DURATION_MS
       ? 'Запись остановлена через 30 секунд. Прослушайте образец и сохраните его.'
       : 'Образец записан. Прослушайте его и сохраните, если всё звучит хорошо.'
@@ -273,14 +340,15 @@
 
   const startSampleRecording = async () => {
     if (sampleRecording) return
-    if (!MediaRecorder.isTypeSupported('audio/ogg;codecs=opus')) {
-      message = 'Этот браузер не поддерживает запись OGG. Выберите готовый аудиофайл.'
+    const recorderMimeType = getSampleRecorderMimeType()
+    if (!recorderMimeType) {
+      message = 'Запись звука не поддерживается. Выберите готовый аудиофайл.'
       return
     }
 
     try {
       const nextStream = await navigator.mediaDevices.getUserMedia({ audio: true })
-      const nextRecorder = new MediaRecorder(nextStream, { mimeType: 'audio/ogg;codecs=opus' })
+      const nextRecorder = new MediaRecorder(nextStream, { mimeType: recorderMimeType })
       sampleStream = nextStream
       sampleRecorder = nextRecorder
       sampleChunks = []
@@ -390,10 +458,10 @@
     try {
       if (!isCurrent()) return
       setPhase('thinking', 'Обрабатываю запрос…')
-      const transcript = await requestVoiceTranscription(
+      const transcript = await window.electronAPI.transcribeLocalVoice?.(
         await audio.arrayBuffer(),
-        audio.type.split(';', 1)[0] || 'audio/webm',
-        { signal: controller.signal }
+        undefined,
+        audio.type.split(';', 1)[0] || 'audio/webm'
       )
       if (!isCurrent()) return
       const text = transcript?.text?.trim()

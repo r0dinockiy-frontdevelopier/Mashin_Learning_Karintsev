@@ -2555,6 +2555,27 @@ if (!gotTheLock) {
           }
         }
 
+        // The dedicated Voice workspace is intentionally independent from the
+        // visible Chat tab.  If its hidden webview has not restored a session
+        // yet, authenticate the bundled local-only account directly instead of
+        // returning a misleading "Not authenticated" error to the user.
+        if (!token && localOnly) {
+          try {
+            const signInResponse = await fetch(`${url}/api/v1/auths/signin`, {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ email: 'admin@localhost', password: 'admin' })
+            })
+            const session = await signInResponse.json().catch(() => null)
+            if (signInResponse.ok && typeof session?.token === 'string' && session.token) {
+              token = session.token
+              AUTH_TOKEN = token
+            }
+          } catch {
+            log.warn('voiceInput:transcribe — local sign-in fallback failed')
+          }
+        }
+
         if (!token) {
           throw new Error('Not authenticated. Open a connection and sign in before using voice input.')
         }
