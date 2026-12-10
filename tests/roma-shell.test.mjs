@@ -11,16 +11,6 @@ test('RomaAI defines the five workspace navigation contract', async () => {
   assert.match(source, /ROMA_NAV_ITEMS/)
 })
 
-test('RomaAI voice bridge sends bounded request and reply events', async () => {
-  const source = await readOrEmpty(new URL('../src/renderer/src/lib/roma/voice-turn-bridge.ts', import.meta.url))
-
-  assert.match(source, /requestVoiceTurn/)
-  assert.match(source, /bindVoiceTurnWebview/)
-  assert.match(source, /roma:voice-turn/)
-  assert.match(source, /roma:voice-turn-result/)
-  assert.match(source, /180_000/)
-})
-
 test('RomaAI shell keeps the local chat alive behind five workspace views', async () => {
   const [main, shell, workspaces, connections, content] = await Promise.all([
     readOrEmpty(new URL('../src/renderer/src/lib/components/Main.svelte', import.meta.url)),

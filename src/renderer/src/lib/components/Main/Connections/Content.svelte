@@ -11,12 +11,6 @@
     getContentModeClass,
     shouldApplyLocalBlueTheme
   } from '../../../browser-first.mjs'
-  import {
-    bindVoiceTranscriptionWebview,
-    bindVoiceTurnWebview,
-    resolveVoiceTranscription,
-    resolveVoiceTurn
-  } from '../../../roma/voice-turn-bridge'
 
   interface Props {
     sidebarOpen: boolean
@@ -85,7 +79,6 @@
 
   // Track webview loading per connection
   let webviewLoading: Map<string, boolean> = $state(new Map())
-  const webviewReady = new Set<string>()
 
   // Track webview load errors per connection
   let webviewErrors: Map<string, { code: number; description: string; url: string }> = $state(new Map())
@@ -136,36 +129,6 @@
     // Fetch the content preload path once
     contentPreloadPath = await window.electronAPI.getContentPreloadPath()
 
-    const unbindVoiceTurn = bindVoiceTurnWebview((request) => {
-      const webview = document.querySelector(
-        'webview[partition="persist:connection-local"]'
-      ) as any
-      if (!webview?.send || !openConnections.has('local') || webviewLoading.get('local') || !webviewReady.has('local')) {
-        resolveVoiceTurn({ requestId: request.requestId, error: 'Чат ещё загружается. Повторите попытку.' })
-        return
-      }
-      try {
-        webview.send('desktop:event', { type: 'roma:voice-turn', data: request })
-      } catch {
-        resolveVoiceTurn({ requestId: request.requestId, error: 'Чат ещё загружается. Повторите попытку.' })
-      }
-    })
-
-    const unbindVoiceTranscription = bindVoiceTranscriptionWebview((request) => {
-      const webview = document.querySelector(
-        'webview[partition="persist:connection-local"]'
-      ) as any
-      if (!webview?.send || !openConnections.has('local') || webviewLoading.get('local') || !webviewReady.has('local')) {
-        resolveVoiceTranscription({ requestId: request.requestId, error: 'Чат ещё загружается. Повторите попытку.' })
-        return
-      }
-      try {
-        webview.send('desktop:event', { type: 'roma:voice-transcribe', data: request })
-      } catch {
-        resolveVoiceTranscription({ requestId: request.requestId, error: 'Чат ещё загружается. Повторите попытку.' })
-      }
-    })
-
     const attachWebviewListeners = () => {
       const container = document.querySelector('.content-webview-container')
       if (!container) return
@@ -177,7 +140,6 @@
         if (!connId) return
 
         wv.addEventListener('dom-ready', () => {
-          webviewReady.add(connId)
           if (!browserFirst || !shouldApplyLocalBlueTheme(connId)) return
 
           wv.executeJavaScript(
@@ -190,7 +152,6 @@
 
         // Mark loading when navigation starts
         wv.addEventListener('did-start-loading', () => {
-          webviewReady.delete(connId)
           webviewLoading.set(connId, true)
           webviewLoading = new Map(webviewLoading)
         })
@@ -205,7 +166,6 @@
         wv.addEventListener('did-fail-load', (event: any) => {
           // Ignore sub-resource failures and aborted navigations (-3)
           if (event.errorCode === -3 || event.isMainFrame === false) return
-          webviewReady.delete(connId)
           webviewErrors.set(connId, {
             code: event.errorCode,
             description: event.errorDescription || 'Unknown error',
@@ -224,7 +184,6 @@
 
         // Renderer process crash
         wv.addEventListener('crashed', () => {
-          webviewReady.delete(connId)
           webviewErrors.set(connId, {
             code: -1,
             description: 'crashed',
@@ -329,16 +288,6 @@
               return
             }
 
-            if (payload.type === 'roma:voice-turn-result') {
-              resolveVoiceTurn(payload.data)
-              return
-            }
-
-            if (payload.type === 'roma:voice-transcribe-result') {
-              resolveVoiceTranscription(payload.data)
-              return
-            }
-
             if (payload.type === 'theme:update') {
               const webuiTheme = payload.data?.theme ?? 'system'
 
@@ -379,8 +328,6 @@
 
     return () => {
       observer.disconnect()
-      unbindVoiceTurn()
-      unbindVoiceTranscription()
     }
   })
 </script>

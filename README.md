@@ -1,138 +1,157 @@
-# Open WebUI Desktop
+# RomaAI — сопоставление зоотоваров
 
-[![Version](https://img.shields.io/github/v/release/open-webui/desktop?label=version&color=%2331c48d)](https://github.com/open-webui/desktop/releases)
-[![Downloads](https://img.shields.io/github/downloads/open-webui/desktop/total?color=%23764abc)](https://github.com/open-webui/desktop/releases)
-[![Discord](https://img.shields.io/discord/1170866489302188073?label=discord&color=%235865F2)](https://discord.gg/open-webui)
-[![License](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
+Курсовой проект по теме **«Разработка модели машинного обучения для автоматического сопоставления идентичных зоотоваров на различных маркетплейсах»**.
 
-![Open WebUI Desktop](./demo.png)
+RomaAI — локальное рабочее пространство внутри Open WebUI Desktop: оно принимает два каталога товаров, находит вероятные соответствия, объясняет решение по атрибутам и оставляет неоднозначные случаи человеку.
 
-Your AI, right on your desktop. [Open WebUI](https://github.com/open-webui/open-webui) as a native app. Run models locally or connect to any server. No Docker, no terminal, no setup. Download, launch, chat.
+![Рабочее пространство RomaAI](docs/assets/products-workspace.png)
 
-> [!WARNING]
-> **Early Alpha.** Things move fast and stuff might break. [Report bugs](https://github.com/open-webui/desktop/issues) or [come hang out on Discord](https://discord.gg/open-webui).
+## Что умеет приложение
 
-## Download
+- загрузить каталоги A и B в CSV или XLSX;
+- сопоставить карточки по названию и структурированным признакам;
+- разделить строки на **«Совпадение»**, **«Проверить»** и **«Не найдено»**;
+- показать кандидатов, оценку и причины решения;
+- выбрать другого кандидата, подтвердить или отклонить пару вручную;
+- сохранить сессию локально и экспортировать итоговые решения в CSV.
 
-| Platform | Installer |
-|----------|-----------|
-| macOS (Apple Silicon) | [**Download .dmg**](https://github.com/open-webui/desktop/releases/latest/download/open-webui-arm64.dmg) |
-| macOS (Intel) | [**Download .dmg**](https://github.com/open-webui/desktop/releases/latest/download/open-webui-x64.dmg) |
-| Windows x64 | [**Download .exe**](https://github.com/open-webui/desktop/releases/latest/download/open-webui-x64-setup.exe) |
-| Windows ARM64 | [**Download .exe**](https://github.com/open-webui/desktop/releases/latest/download/open-webui-arm64-setup.exe) |
-| Linux x64 (AppImage) | [**Download .AppImage**](https://github.com/open-webui/desktop/releases/latest/download/open-webui_x64.AppImage) |
-| Linux x64 (Debian/Ubuntu) | [**Download .deb**](https://github.com/open-webui/desktop/releases/latest/download/open-webui_amd64.deb) |
-| Linux x64 (Snap) | [**Download .snap**](https://github.com/open-webui/desktop/releases/latest/download/open-webui_amd64.snap) |
-| Linux x64 (Flatpak) | [**Download .flatpak**](https://github.com/open-webui/desktop/releases/latest/download/open-webui.flatpak) |
-| Linux ARM64 (AppImage) | [**Download .AppImage**](https://github.com/open-webui/desktop/releases/latest/download/open-webui_arm64.AppImage) |
-| Linux ARM64 (Debian/Ubuntu) | [**Download .deb**](https://github.com/open-webui/desktop/releases/latest/download/open-webui_arm64.deb) |
+Сопоставление направлено из каталога A в каталог B. Одно предложение B может быть предложено нескольким строкам A, если это соответствует данным каталога.
 
-Internet required on first launch. After that, everything works offline. [All releases →](https://github.com/open-webui/desktop/releases)
+## Быстрый старт в Windows
 
-## How It Works
+Нужны Windows, Node.js LTS и npm. Из корня проекта:
 
-🖥️ **Run locally.** The app runs Open WebUI on your machine. You can optionally enable the built-in llama.cpp engine to download and run models offline. Nothing leaves your computer.
-
-☁️ **Connect remotely.** Point the app at any Open WebUI server. Switch between multiple connections from the sidebar.
-
-Use both at the same time.
-
-## Highlights
-
-- ⚡ **Spotlight.** Hit `Shift+Cmd+I` (macOS) or `Shift+Ctrl+I` (Windows/Linux) to summon a floating chat bar over whatever you're doing. Drag to screenshot anything on screen.
-- 🎙️ **Voice input.** System-wide push-to-talk. Press the shortcut from any app to record, and your speech is transcribed and sent to your chat automatically.
-- 🧠 **Local inference.** Optionally run models entirely on your hardware via the built-in llama.cpp engine. Your data never leaves your machine.
-- 🎯 **One-click setup.** Launch and connect to a server in seconds. Local models can be enabled from the settings.
-- 🔌 **Multiple connections.** Juggle servers and switch between them instantly.
-- 🔄 **Auto-updates.** New releases land in the background.
-- 📡 **Offline-ready.** No internet needed after initial setup.
-- 💻 **Cross-platform.** macOS, Windows, and Linux.
-
-## RomaWebUI: локальные дополнения
-
-- **Зрение (YOLO) прямо в чате.** Нажмите «Фото» рядом с полем сообщения и выберите изображение — текст писать не нужно. Фото отправляется только в локальный YOLO на `127.0.0.1`; в текущем чате появятся исходник, размеченная копия и количество объектов. Модель `yolo11n` устанавливается один раз в `%APPDATA%\open-webui\vision-python`, а вес хранится в `%APPDATA%\open-webui\yolo-models`.
-- **Голос (Piper и F5-TTS) прямо у поля ввода.** Кнопка микрофона ведёт непрерывный разговор. Рядом находится «Голос: Piper»: в нём можно оставить обычную локальную озвучку или с явным согласием загрузить, выбрать и удалить личный образец для F5-TTS. Если F5-TTS временно не отвечает, RomaWebUI автоматически озвучит ответ через Piper. Образцы хранятся только в `%APPDATA%\open-webui\f5-voices`.
-- **RTX 3050 Laptop GPU, 4 ГБ.** YOLO работает на CUDA и при ошибке переходит на CPU. F5-TTS может не поместиться в 4 ГБ видеопамяти: в таком случае сервис автоматически использует CPU, поэтому первая озвучка может занять заметно больше времени.
-- Для первого скачивания моделей нужен интернет; распознавание объектов и синтез речи после этого выполняются локально. Оба вспомогательных сервиса слушают только адрес `127.0.0.1` и не доступны из локальной сети.
-
-## System Requirements
-
-|  | Local Models | Remote Only |
-|--|-------------|-------------|
-| **Disk** | 5 GB+ | ~500 MB |
-| **RAM** | 16 GB+ | 4 GB |
-| **OS** | macOS 12+, Windows 10+, modern Linux (glibc 2.28+) | Same |
-
-> [!NOTE]
-> Local models need serious RAM (7B ≈ 8 GB, 13B ≈ 16 GB). Lighter machine? Connect to a remote server instead.
-
-## Privacy
-
-No telemetry. No tracking. No phone-home. Your conversations stay on your machine. Period.
-
-## Community
-
-- 💬 [Discord](https://discord.gg/open-webui) - Come hang out
-- 🐛 [Issues](https://github.com/open-webui/desktop/issues) - Report bugs or request features
-- 🌐 [Open WebUI](https://github.com/open-webui/open-webui) - The main project
-- 📖 [Docs](https://docs.openwebui.com) - Full documentation
-
-## Contributing
-
-```bash
-npm install
+```powershell
+git clone https://github.com/r0dinockiy-frontdevelopier/Mashin_Learning_Karintsev.git
+cd Mashin_Learning_Karintsev
+npm ci
 npm run dev
 ```
 
-### Running locally
+Удобный вариант без ручного ввода команд — двойной щелчок по [`dev.cmd`](dev.cmd). Если `node_modules` ещё нет, этот launcher автоматически выполнит `npm install`, после чего запустит тот же `npm run dev`. Для воспроизводимой установки лучше заранее выполнить `npm ci`.
 
-| Command | What it does |
-|---------|--------------|
-| `npm run dev` | Builds and launches the desktop app. Wraps `electron-vite dev` with extra diagnostics — if the Electron window fails to start, it tells you why and how to recover instead of exiting silently. |
-| `npm run dev:vite` | Plain `electron-vite dev`, no wrapper. |
-| `npm run backend` | Starts **only** the Python backend and opens it in your browser. Use this when the desktop window won't open, or when you just want the web UI. |
+Что делает `npm run dev`:
 
-### Environment variables
+1. запускает Electron/Vite и локальный Open WebUI backend;
+2. открывает desktop-окно RomaAI;
+3. поднимает локальную озвучку Piper, если она включена конфигурацией;
+4. проверяет состояние локальных сервисов, необходимых полному desktop-окружению.
 
-The app passes everything in `config.json` → `envVars` to the Python server. Two variables
-are handled by the app itself:
+При успешном старте backend доступен на <http://127.0.0.1:8080>, а Piper — на `127.0.0.1:8091`. Если Electron-окно не открылось, сначала проверьте backend в браузере. Для запуска только backend используйте:
 
-| Variable | Default | Meaning |
-|----------|---------|---------|
-| `WEBUI_ENABLE_GPU` | unset | `1` = always keep hardware acceleration. `0` = force software rendering. Unset = automatic fallback after repeated GPU crashes. |
-| `ELECTRON_RUN_AS_NODE` | — | Removed automatically at startup. If it leaks in from your terminal or CI, `electron.exe` degrades into plain Node.js and the app dies with a confusing `Cannot read properties of undefined (reading 'isPackaged')`. |
-
-### Troubleshooting: the window doesn't open
-
-`npm run dev` builds the app, then launches `electron.exe` as a **separate process**.
-If that process crashes, `electron-vite` exits without reporting anything, so the
-terminal looks like this:
-
-```
-starting electron app...
-
-PS C:\...>
+```powershell
+npm run backend
 ```
 
-`npm run dev` diagnoses this for you. If you still see a silent exit:
+### Docker и существующие сервисы
 
-1. **Check whether the backend came up** — open <http://127.0.0.1:8080>. The Python
-   server frequently outlives the GUI, and the full interface works in a browser.
-2. **Read the crash reason** — Windows records the failing module and exception code:
-   ```powershell
-   Get-WinEvent -FilterHashtable @{LogName='Application'; Id=1000; StartTime=(Get-Date).AddMinutes(-5)} |
-     Format-List TimeCreated, Message
-   ```
-   `0xc0000005` usually means a graphics driver or a security/overlay product
-   (Radmin, RivaTuner, some antivirus DLLs) injected into `electron.exe`.
-3. **Force software rendering** — this bypasses most GPU driver crashes:
-   ```powershell
-   $env:WEBUI_ENABLE_GPU = "0"
-   npm run dev
-   ```
-4. **Fall back to the browser** — always works, regardless of the GPU or drivers:
-   ```bash
-   npm run backend
-   ```
+Launcher может запустить Docker Desktop, если настроенные локальные порты недоступны, и затем **возобновить уже существующие** контейнеры. Он не создаёт новую базу данных, не скачивает модель и не выполняет `docker compose up` за пользователя. Поэтому для полного desktop-сценария заранее подготовьте сервисы, на которые указывает ваш `config.json`, либо используйте отдельный backend.
 
-See [CHANGELOG.md](CHANGELOG.md) for release history. Licensed under [AGPL-3.0](LICENSE).
+Ядро сопоставления зоотоваров не зависит от Docker, медиа-сервисов, чата или GPU: оно работает как локальный CPU-процесс Python и запускается из Electron через ограниченный обмен JSON по stdin/stdout.
+
+## Как запустить сопоставление
+
+1. Откройте в боковой панели **Зоотовары**.
+2. Нажмите **Подготовить модуль**, если модель ещё не подготовлена.
+3. Выберите каталог A и каталог B.
+4. Нажмите **Сопоставить товары**.
+5. Проверьте строки со статусом **«Проверить»**, при необходимости выберите другой кандидат и подтвердите решение.
+6. Нажмите **Экспорт CSV**.
+
+Обязательное поле входного файла — `title` (`Название`). Поддерживаются UTF-8, UTF-8 с BOM и Windows-1251, разделители `;`, запятая и табуляция. Для XLSX читается первый лист; формулы должны быть заранее вычислены Excel.
+
+| Поле | Назначение |
+| --- | --- |
+| `id` | идентификатор предложения |
+| `title` | название, обязательное поле |
+| `brand`, `category`, `animal` | бренд, категория и вид животного |
+| `flavor`, `weight_g`, `volume_ml`, `pack` | вкус/состав, масса или объём одной единицы и количество в упаковке |
+| `size`, `color`, `variant`, `gtin` | дополнительные признаки и штрихкод |
+| `price` | цена; отображается в результате, но не определяет идентичность |
+
+Ограничения импорта: до 2 000 товаров и до 8 МБ на каталог. Подробный контракт и пример находятся в [`scripts/pet_matching/README.md`](scripts/pet_matching/README.md).
+
+## Модель
+
+Модель `pet-match-1.0` — логистическая регрессия на 26 признаках. В ней используются символьное TF-IDF-сходство (`char_wb`, n-граммы 3–5), Жаккар, сходство последовательностей, совпадения и конфликты атрибутов, а также доля неизвестных полей. Параметры и словарь сериализованы в JSON, `pickle` не используется.
+
+Порог автоматического решения выбирается по validation F1; в сохранённой модели он равен `0.84`, порог ручной проверки — `0.35`. Жёсткие конфликты по фасовке, вкусу, назначению и другим признакам могут перевести строку в «Не найдено» или «Проверить» даже при высоком текстовом сходстве.
+
+## Учебный эксперимент Ozon / Wildberries
+
+Каталоги в [`scripts/pet_matching/assets/marketplaces/`](scripts/pet_matching/assets/marketplaces/) полностью **синтетические**. Сбор с сайтов не проводился: названия Ozon и Wildberries обозначают стороны учебного сценария, а не официальные выгрузки. Бренды, цены, артикулы и штрихкоды созданы генератором.
+
+| Показатель | Значение |
+| --- | ---: |
+| Карточки Ozon | 240 |
+| Карточки Wildberries | 256 |
+| Идентичные товары, представленные на обеих сторонах | 192 |
+| Корректные автоматические решения | 115 |
+| Строки для ручной проверки | 57 |
+| Строки без найденного соответствия | 68 |
+
+В этом прогоне все 115 автоматических решений оказались корректными на синтетическом эталоне (`115/115`). Это результат конкретного учебного корпуса, а не гарантия качества на реальных маркетплейсах.
+
+Важно разделять две метрики:
+
+- на исходном отложенном тесте по семействам товаров классификатор пар получил **F1 = 0.947**;
+- на отдельном более сложном наборе из **1 280 пар** внутри marketplace-сценария тот же классификатор до фильтрации и отказа от решения получил **F1 = 0.721** (`precision = 0.583`, `recall = 0.942`).
+
+F1 = 0.721 не является заменой F1 = 0.947: это разные эксперименты, корпуса и знаменатели. Метрики полного каталожного конвейера также не равны метрикам классификации отдельных пар.
+
+Воспроизводимые входы, эталон, хеши и определения метрик описаны в [`scripts/pet_matching/assets/marketplaces/README.md`](scripts/pet_matching/assets/marketplaces/README.md).
+
+## Отдельная CLI-проверка модели
+
+Графическое приложение не требуется для воспроизведения оценки. Ниже — независимое окружение Python для ядра matching:
+
+```powershell
+py -3 -m venv .venv-pet-matching
+$python = "$PWD\.venv-pet-matching\Scripts\python.exe"
+& $python -m pip install -r scripts/pet_matching/requirements.txt
+
+# Отложенный тест исходного синтетического корпуса
+& $python scripts/pet_matching/evaluate.py
+
+# Независимый синтетический эксперимент Ozon / Wildberries
+& $python scripts/pet_matching/evaluate_marketplaces.py
+
+# Проверки импорта, генератора и метрик
+& $python -m unittest discover -s tests -p 'test_pet_matching.py'
+& $python -m unittest discover -s tests -p 'test_marketplace_data.py'
+node --test tests/pet-matching-worker.test.mjs
+```
+
+`evaluate.py` и `evaluate_marketplaces.py` используют сохранённую модель и не переобучают её. `train.py` нужен только для отдельного воспроизведения обучения; он перезаписывает модель и отчёт в `scripts/pet_matching/assets/`.
+
+Чтобы заново сгенерировать marketplace-входы с фиксированным seed, выполните:
+
+```powershell
+& $python scripts/pet_matching/generate_marketplaces.py
+```
+
+Генератор создаёт учебные данные, а не скачивает карточки с Ozon или Wildberries.
+
+## Материалы курсовой
+
+- [Итоговый отчёт — «Курсовая работа — сопоставление зоотоваров»](Курсовая%20работа%20%E2%80%94%20сопоставление%20зоотоваров.docx)
+- [Презентация RomaAI](docs/presentation/RomaAI-project.pptx)
+- [Снимок рабочего пространства](docs/assets/products-workspace.png)
+- [Описание coursework-материалов и воспроизводимости](docs/coursework/README.md)
+- [История разработки и приложения к курсовой](docs/coursework/development-history.md)
+
+## Ограничения и честная область применимости
+
+- Данные Ozon/Wildberries в репозитории искусственные; реального scraping нет.
+- Результаты не доказывают обобщение на реальные каталоги, неизвестные бренды или конкретные схемы выгрузок маркетплейсов.
+- В проекте нет дообучения или fine-tuning Qwen и нет обещания работы на GPU. GPU не нужен CPU-ядру matching.
+- Медиа, голосовые функции, RAG и удалённые модели относятся к desktop-оболочке и требуют своих сервисов/конфигурации; для запуска сопоставления зоотоваров они не обязательны.
+- Ручные решения пользователя сохраняются как решения сессии и не дообучают модель автоматически.
+
+Для реального применения нужны размеченные независимые карточки конкретных площадок, проверка ложных совпадений и полноты кандидатов, расширение словарей и отдельная калибровка порогов.
+
+## Upstream, лицензия и благодарности
+
+RomaAI развивает desktop-оболочку на базе [Open WebUI Desktop](https://github.com/open-webui/desktop) и сохраняет upstream-атрибуцию и исходный текст README в [`docs/upstream/README.open-webui-desktop.md`](docs/upstream/README.open-webui-desktop.md). Благодарность исходному проекту Open WebUI Inc. и его контрибьюторам.
+
+Проект распространяется по [AGPL-3.0](LICENSE). Условия участия и исходные атрибуционные материалы также находятся в [`CONTRIBUTOR_LICENSE_AGREEMENT`](CONTRIBUTOR_LICENSE_AGREEMENT).

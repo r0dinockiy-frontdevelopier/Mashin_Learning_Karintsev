@@ -13,9 +13,9 @@ test('local chat speech uses the bundled local Piper engine instead of Windows S
   assert.match(main, /ipcMain\.handle\('speech:speak'/)
   assert.match(main, /piper-tts\.py/)
   assert.match(main, /audioBase64/)
-  assert.match(main, /piper-last-error\.log/)
-  assert.match(main, /piper-last-attempt\.log/)
-  assert.match(main, /piper-startup-check\.json/)
+  assert.match(main, /'--output', '-'/)
+  assert.match(main, /encoding: 'buffer'/)
+  assert.doesNotMatch(main, /piper-last-error\.log|piper-startup-check\.json/)
   assert.doesNotMatch(main, /SAPI\.SpVoice/)
   assert.match(main, /speech:speak.*characterCount/s)
   assert.match(preload, /speakText/)
@@ -33,6 +33,7 @@ test('local Piper helper synthesizes Russian speech into a WAV file', async () =
   assert.match(helper, /ru_RU-ruslan-medium\.onnx/)
   assert.match(helper, /synthesize_wav/)
   assert.match(helper, /--output/)
+  assert.match(helper, /sys\.stdout\.buffer\.write/)
 })
 
 test('the embedded chat plays Piper WAV audio and stops a previous reply before starting another one', async () => {

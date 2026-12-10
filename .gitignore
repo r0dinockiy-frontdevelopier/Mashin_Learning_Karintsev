@@ -10,3 +10,7 @@ out
 .env
 .webui_secret_key
 _launch/
+.roma-local/
+__pycache__/
+.superpowers/
+.venv*/

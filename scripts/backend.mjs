@@ -15,6 +15,7 @@ import { spawn } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
+import { ensureDockerServices } from './docker-startup.mjs'
 
 const APP_DIR = path.join(os.homedir(), 'AppData', 'Roaming', 'open-webui')
 const DATA_DIR = path.join(APP_DIR, 'data')
@@ -145,6 +146,23 @@ if (await alreadyRunning()) {
   console.log(`[i] Сервер уже запущен на http://${HOST}:${PORT}`)
   if (process.env.WEBUI_OPEN_BROWSER === '1') openBrowser(`http://${HOST}:${PORT}`)
   process.exit(0)
+}
+
+// A desktop shortcut must also work after a Windows restart, when Docker and
+// its existing containers have not been opened manually yet.
+const localContainerPorts = []
+for (const address of [pgvectorDbUrl, env.OLLAMA_BASE_URL]) {
+  try {
+    const url = new URL(address)
+    if (['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) {
+      const port = Number(url.port || (url.protocol === 'http:' ? 80 : 5432))
+      if (port === PGVECTOR_PORT || port === 11434) localContainerPorts.push(port)
+    }
+  } catch { /* A malformed custom URL is reported by the backend itself. */ }
+}
+if (process.platform === 'win32' && localContainerPorts.length) {
+  try { await ensureDockerServices({ ports: localContainerPorts }) }
+  catch (error) { fail(error.message) }
 }
 
 const command = process.platform === 'win32' ? OPEN_WEBUI_EXE : PY_EXE

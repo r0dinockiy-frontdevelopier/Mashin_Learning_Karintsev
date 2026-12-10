@@ -32,7 +32,8 @@ import path, { join } from 'path'
 import { readFile, statfs } from 'fs/promises'
 import { execFile, spawn } from 'child_process'
 
-import { existsSync, writeFileSync, unlinkSync } from 'fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmdirSync, writeFileSync, unlinkSync } from 'fs'
+import { tmpdir } from 'node:os'
 
 import {
   getLogFilePath,
@@ -95,13 +96,14 @@ import {
 } from './utils/huggingface'
 
 import { initUpdater, checkForUpdates, downloadUpdate, installUpdate } from './updater'
+import { localVoiceOrigin, requestLocalVoiceReply, signInForLocalVoice } from './roma-voice'
+import { PetMatchingClient } from './pet-matching'
+import { listenForDesktopActivation } from '../../scripts/desktop-startup.mjs'
 
 import log from 'electron-log'
 log.transports.file.resolvePathFn = () => getLogFilePath('main')
 
 import icon from '../../resources/roma-webui-logo.png?asset'
-
-import { existsSync, writeFileSync, unlinkSync } from 'fs'
 
 if (process.platform === 'linux') {
   app.commandLine.appendSwitch('no-sandbox')
@@ -262,7 +264,8 @@ let speechProcess: ReturnType<typeof execFile> | null = null
 let visionProcess: ReturnType<typeof spawn> | null = null
 let visionInstallation: Promise<{ ready: boolean; installNeeded?: boolean; error?: string }> | null = null
 let f5Process: ReturnType<typeof spawn> | null = null
-let f5Installation: Promise<{ ready: boolean; installed?: boolean; device?: string; error?: string }> | null = null
+type F5Status = { ready: boolean; available?: boolean; installed?: boolean; device?: string; error?: string }
+let f5Installation: Promise<F5Status> | null = null
 let videoProcess: ReturnType<typeof spawn> | null = null
 let videoInstallation: Promise<{ ready: boolean; installNeeded?: boolean; error?: string }> | null = null
 
@@ -361,29 +364,84 @@ const getF5PythonPath = () =>
 const getF5ScriptPath = () => getCompanionScriptPath('f5-tts-service.py')
 const getF5BootstrapPath = () => getCompanionScriptPath('f5-tts-bootstrap.py')
 
+const writableDirectory = (directory: string): boolean => {
+  try {
+    mkdirSync(directory, { recursive: true })
+    const probe = mkdtempSync(join(directory, '.roma-write-'))
+    rmdirSync(probe)
+    return true
+  } catch {
+    return false
+  }
+}
+
+const companionFallbackRoot = () =>
+  app.isPackaged
+    ? join(process.env.LOCALAPPDATA ?? app.getPath('appData'), 'RomaWebUI')
+    : join(app.getAppPath(), '.roma-local')
+
+const companionTempEnv = (name: string) => {
+  let temp = tmpdir()
+  if (!writableDirectory(temp)) {
+    temp = join(companionFallbackRoot(), name)
+    if (!writableDirectory(temp)) throw new Error('No writable temporary directory')
+  }
+  return { TMP: temp, TEMP: temp, TMPDIR: temp }
+}
+
+const f5StorageEnv = () => {
+  const original = join(process.env.APPDATA ?? app.getPath('appData'), 'open-webui', 'f5-voices')
+  const fallbackVoices = join(companionFallbackRoot(), 'f5-voices')
+  const marker = join(fallbackVoices, '.initialized')
+  let voiceDir = original
+  if (existsSync(marker) || !writableDirectory(original)) {
+    voiceDir = fallbackVoices
+    if (!writableDirectory(voiceDir)) throw new Error('No writable F5 voice directory')
+    if (!existsSync(marker)) {
+      if (existsSync(original)) {
+        for (const file of readdirSync(original)) {
+          if (!/^(?:voices\.json|settings\.json|[a-f0-9]{32}\.(?:wav|mp3|flac|ogg))$/.test(file)) continue
+          const destination = join(voiceDir, file)
+          if (!existsSync(destination)) copyFileSync(join(original, file), destination)
+        }
+      }
+      writeFileSync(marker, '')
+    }
+  }
+
+  return { ROMAWEBUI_F5_VOICE_DIR: voiceDir, ...companionTempEnv('f5-temp') }
+}
+
 const f5Health = async (): Promise<any | null> => {
   try {
     const response = await fetch(`${F5_URL}/health`, { signal: AbortSignal.timeout(1_500) })
     if (!response.ok) return null
     const payload = await response.json()
-    return payload?.ready && payload?.f5Installed ? payload : null
+    return payload?.serviceReady && payload?.f5Installed ? payload : null
   } catch {
     return null
   }
 }
 
-const startF5Service = async (): Promise<{ ready: boolean; installed?: boolean; device?: string; error?: string }> => {
+const startF5Service = async (): Promise<F5Status> => {
   const alreadyReady = await f5Health()
-  if (alreadyReady) return { ready: true, installed: true, device: alreadyReady.device }
+  if (alreadyReady) return { ready: alreadyReady.ready === true, available: true, installed: true, device: alreadyReady.device }
   const python = getF5PythonPath()
   const script = getF5ScriptPath()
   if (!existsSync(python)) return { ready: false, installed: false }
   if (!existsSync(script)) return { ready: false, installed: false, error: 'Не найден локальный файл F5-TTS.' }
 
   if (!f5Process || f5Process.killed) {
+    let storage
+    try {
+      storage = f5StorageEnv()
+    } catch (error) {
+      log.error('f5:storage unavailable', error)
+      return { ready: false, installed: true, error: 'Нет доступной папки для сохранения личного голоса.' }
+    }
     f5Process = spawn(python, [script], {
       cwd: app.getAppPath(),
-      env: { ...process.env, ROMAWEBUI_SERVICE_HOST: '127.0.0.1', ROMAWEBUI_SERVICE_PORT: String(F5_PORT) },
+      env: { ...process.env, ...storage, ROMAWEBUI_SERVICE_HOST: '127.0.0.1', ROMAWEBUI_SERVICE_PORT: String(F5_PORT) },
       stdio: 'ignore',
       windowsHide: true
     })
@@ -394,13 +452,13 @@ const startF5Service = async (): Promise<{ ready: boolean; installed?: boolean; 
 
   for (let attempt = 0; attempt < 80; attempt++) {
     const status = await f5Health()
-    if (status) return { ready: true, installed: true, device: status.device }
+    if (status) return { ready: status.ready === true, available: true, installed: true, device: status.device }
     await new Promise((resolve) => setTimeout(resolve, 250))
   }
   return { ready: false, installed: true, error: 'Локальный сервис F5-TTS не запустился.' }
 }
 
-const installF5Service = async (): Promise<{ ready: boolean; installed?: boolean; device?: string; error?: string }> => {
+const installF5Service = async (): Promise<F5Status> => {
   if (f5Installation) return f5Installation
   f5Installation = (async () => {
     const appPython = join(getInstallDir(), 'python', 'python.exe')
@@ -409,15 +467,27 @@ const installF5Service = async (): Promise<{ ready: boolean; installed?: boolean
       return { ready: false, installed: false, error: 'Не найдено окружение RomaWebUI для установки F5-TTS.' }
     }
     try {
-      await new Promise<void>((resolve, reject) => {
-        const child = spawn(appPython, [bootstrap], { cwd: app.getAppPath(), stdio: 'ignore', windowsHide: true })
-        child.once('error', reject)
-        child.once('exit', (code) => code === 0 ? resolve() : reject(new Error(`F5 bootstrap exited with ${code}`)))
+      let state = await startF5Service()
+      if (!state.available) {
+        await new Promise<void>((resolve, reject) => {
+          const child = spawn(appPython, [bootstrap], { cwd: app.getAppPath(), stdio: 'ignore', windowsHide: true })
+          child.once('error', reject)
+          child.once('exit', (code) => code === 0 ? resolve() : reject(new Error(`F5 bootstrap exited with ${code}`)))
+        })
+        state = await startF5Service()
+      }
+      if (!state.available || state.ready) return state
+      const response = await fetch(`${F5_URL}/prepare`, {
+        method: 'POST',
+        signal: AbortSignal.timeout(600_000)
       })
-      return await startF5Service()
+      const result = await response.json()
+      return response.ok && result.ready === true
+        ? { ...state, ready: true, device: result.device }
+        : { ...state, error: typeof result.detail === 'string' ? result.detail : 'Не удалось подготовить модель F5-TTS.' }
     } catch (error) {
       log.error('f5:install failed', error)
-      return { ready: false, installed: false, error: 'Не удалось установить F5-TTS. Чат продолжит работать с Piper.' }
+      return { ready: false, error: 'Не удалось подготовить F5-TTS. Для озвучки доступен Piper.' }
     } finally {
       f5Installation = null
     }
@@ -425,7 +495,7 @@ const installF5Service = async (): Promise<{ ready: boolean; installed?: boolean
   return f5Installation
 }
 
-const VIDEO_PORT = 8094
+const VIDEO_PORT = Number(process.env.ROMAWEBUI_VIDEO_PORT || 8094)
 const VIDEO_URL = `http://127.0.0.1:${VIDEO_PORT}`
 const getVideoPythonPath = () =>
   join(process.env.APPDATA ?? app.getPath('appData'), 'open-webui', 'wav2lip-python', 'Scripts', 'python.exe')
@@ -452,13 +522,23 @@ const startVideoService = async (): Promise<{ ready: boolean; installNeeded?: bo
   if (!existsSync(script)) return { ready: false, error: 'Не найден локальный файл Video-сервиса.' }
 
   if (!videoProcess || videoProcess.killed) {
+    let tempEnv
+    try {
+      tempEnv = companionTempEnv('video-temp')
+    } catch {
+      return { ready: false, error: 'Video не удалось найти доступную папку для временных файлов.' }
+    }
     videoProcess = spawn(python, [script], {
       cwd: app.getAppPath(),
-      env: { ...process.env, ROMAWEBUI_SERVICE_HOST: '127.0.0.1', ROMAWEBUI_SERVICE_PORT: String(VIDEO_PORT) },
+      env: { ...process.env, ...tempEnv, ROMAWEBUI_SERVICE_HOST: '127.0.0.1', ROMAWEBUI_SERVICE_PORT: String(VIDEO_PORT) },
       stdio: 'ignore',
       windowsHide: true
     })
     videoProcess.once('exit', () => {
+      videoProcess = null
+    })
+    videoProcess.once('error', (error) => {
+      log.error('video:start failed', error.code)
       videoProcess = null
     })
   }
@@ -469,6 +549,42 @@ const startVideoService = async (): Promise<{ ready: boolean; installNeeded?: bo
     await new Promise((resolve) => setTimeout(resolve, 250))
   }
   return { ready: false, error: 'Локальный Video-сервис не запустился.' }
+}
+
+const renderPiperAudio = (text: string, trackPlayback = false): Promise<Buffer | null> => {
+  const python = join(getInstallDir(), 'python', 'python.exe')
+  const script = getCompanionScriptPath('piper-tts.py')
+  const voices = join(getUserDataPath(), 'piper-voices')
+  if (!existsSync(python) || !existsSync(script)) {
+    throw new Error('Локальная озвучка Piper не установлена.')
+  }
+  if (trackPlayback && speechProcess && !speechProcess.killed) speechProcess.kill()
+
+  return new Promise((resolve, reject) => {
+    const child = execFile(python, [
+      script,
+      '--voices-dir', voices,
+      '--output', '-',
+      '--text-base64', Buffer.from(text, 'utf8').toString('base64')
+    ], {
+      encoding: 'buffer',
+      windowsHide: true,
+      timeout: 45_000,
+      maxBuffer: 32 * 1024 * 1024
+    }, (error, audio) => {
+      const cancelled = trackPlayback && speechProcess !== child
+      if (speechProcess === child) speechProcess = null
+      if (cancelled) {
+        resolve(null)
+      } else if (error || audio.length < 44 || audio.subarray(0, 4).toString('ascii') !== 'RIFF') {
+        log.error('speech:piper-failed', { code: error?.code ?? 'invalid-wav' })
+        reject(new Error('Не удалось подготовить локальное аудио Piper.'))
+      } else {
+        resolve(audio)
+      }
+    })
+    if (trackPlayback) speechProcess = child
+  })
 }
 
 const installVideoService = async (): Promise<{ ready: boolean; installNeeded?: boolean; error?: string }> => {
@@ -494,61 +610,6 @@ const installVideoService = async (): Promise<{ ready: boolean; installNeeded?: 
     }
   })()
   return videoInstallation
-}
-
-/**
- * Exercise the exact Piper launch path once after Electron starts.  This keeps
- * a failed local TTS installation observable even before the user presses the
- * read-aloud button, and never stores chat text in its diagnostic file.
- */
-const verifyLocalPiperAtStartup = async (): Promise<void> => {
-  if (process.platform !== 'win32') return
-
-  const userDataPath = getUserDataPath()
-  const piperPython = join(getInstallDir(), 'python', 'python.exe')
-  const piperScript = join(app.getAppPath(), 'scripts', 'piper-tts.py')
-  const piperVoicesDir = join(userDataPath, 'piper-voices')
-  const checkPath = join(userDataPath, 'piper-startup-check.json')
-  const outputPath = join(userDataPath, 'piper-audio', 'startup-check.wav')
-  const state = {
-    pythonExists: existsSync(piperPython),
-    scriptExists: existsSync(piperScript),
-    modelExists: existsSync(join(piperVoicesDir, 'ru_RU-ruslan-medium.onnx')),
-    modelConfigExists: existsSync(join(piperVoicesDir, 'ru_RU-ruslan-medium.onnx.json')),
-    status: 'starting'
-  }
-
-  try {
-    writeFileSync(checkPath, JSON.stringify(state, null, 2))
-    if (!state.pythonExists || !state.scriptExists || !state.modelExists || !state.modelConfigExists) {
-      throw new Error('Piper prerequisites are missing')
-    }
-
-    await new Promise<void>((resolve, reject) => {
-      execFile(
-        piperPython,
-        [
-          piperScript,
-          '--voices-dir', piperVoicesDir,
-          '--output', outputPath,
-          '--text-base64', Buffer.from('Готово', 'utf8').toString('base64')
-        ],
-        { windowsHide: true, timeout: 45_000, maxBuffer: 1024 * 1024 },
-        (error, _stdout, stderr) => {
-          if (error) reject(new Error(String(stderr || error.message)))
-          else resolve()
-        }
-      )
-    })
-
-    state.status = existsSync(outputPath) ? 'ready' : 'missing-output'
-    try { unlinkSync(outputPath) } catch {}
-  } catch (error) {
-    state.status = `failed: ${error instanceof Error ? error.message.slice(0, 500) : String(error).slice(0, 500)}`
-    log.error('speech:piper-startup-check-failed', state)
-  }
-
-  try { writeFileSync(checkPath, JSON.stringify(state, null, 2)) } catch {}
 }
 
 // ─── Global Shortcuts ───────────────────────────────────
@@ -1399,6 +1460,22 @@ const startServerHandler = async (): Promise<boolean> => {
       return true
     }
 
+    // The desktop launcher starts Python with the normal Windows user token.
+    // Show the window while it warms up, without racing it with a second
+    // Python server from Electron.
+    if (process.env.ROMAWEBUI_EXTERNAL_BACKEND === '1') {
+      const ready = await waitForUrl(existingServerUrl, 240, 500)
+      if (!ready) throw new Error('Локальный сервер ещё не готов. Подробности — в журнале запуска.')
+      SERVER_URL = existingServerUrl
+      SERVER_PID = null
+      SERVER_STATUS = 'started'
+      SERVER_REACHABLE = true
+      sendToRenderer('status:server', SERVER_STATUS)
+      sendToRenderer('server:ready', { url: SERVER_URL })
+      updateTray()
+      return true
+    }
+
     // Auto-update the open-webui pip package to latest before starting.
     // Only when autoUpdate is enabled (default) and no version pin is set.
     const autoUpdate = CONFIG?.localServer?.autoUpdate !== false
@@ -1687,6 +1764,19 @@ if (!gotTheLock) {
   })
 
   app.whenReady().then(async () => {
+    // The Windows development workaround bypasses Chromium's instance lock.
+    // A private local pipe still lets the desktop shortcut restore this exact
+    // application, including a window that was closed to the system tray.
+    if (process.env.ROMAWEBUI_LAUNCH_PIPE) {
+      const activation = listenForDesktopActivation(process.env.ROMAWEBUI_LAUNCH_PIPE, () => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          if (mainWindow.isMinimized()) mainWindow.restore()
+          mainWindow.show()
+          mainWindow.focus()
+        }
+      })
+      app.once('will-quit', () => activation.close())
+    }
     CONFIG = await getConfig()
     loadSpotlightPosition()
     // Configuration may contain connection strings and API credentials. Keep
@@ -1698,10 +1788,6 @@ if (!gotTheLock) {
       app.dock.setIcon(icon)
     }
     setAppUserModelId('com.openwebui.desktop')
-
-    // Run independently of the chat UI so a broken local voice engine is
-    // diagnosed at launch rather than after an assistant reply is generated.
-    void verifyLocalPiperAtStartup()
 
     // ─── GPU Process Crash Recovery ──────────────────
     // If the GPU process exits fatally (e.g. sandbox init failure on
@@ -1901,6 +1987,60 @@ if (!gotTheLock) {
 
     // ─── IPC Handlers ─────────────────────────────────
 
+    const petWorkerScript = getCompanionScriptPath('pet_matching/worker.py')
+    const petClient = new PetMatchingClient({
+      python: join(getInstallDir(), 'python', process.platform === 'win32' ? 'python.exe' : 'bin/python'),
+      script: petWorkerScript
+    })
+    const petSessionDir = () => {
+      const preferred = join(getUserDataPath(), 'pet-matching')
+      const directory = writableDirectory(preferred) ? preferred : join(companionFallbackRoot(), 'pet-matching')
+      if (!writableDirectory(directory)) throw new Error('Не удалось сохранить каталоги на этом компьютере.')
+      return directory
+    }
+    ipcMain.handle('pet:status', () => petClient.run({ action: 'status' }))
+    ipcMain.handle('pet:demo', () => petClient.run({ action: 'demo' }))
+    ipcMain.handle('pet:import', (_event, data: ArrayBuffer, filename: string) => {
+      if (!(data instanceof ArrayBuffer) || data.byteLength > 8 * 1024 * 1024) throw new Error('Выберите каталог не более 8 МБ.')
+      return petClient.run({ action: 'import', filename: String(filename).slice(0, 250), data: Buffer.from(data).toString('base64') })
+    })
+    ipcMain.handle('pet:match', (_event, left, right) => petClient.run({ action: 'match', left, right }))
+    ipcMain.handle('pet:export', async (_event, rows) => {
+      const { csv } = await petClient.run({ action: 'export', rows })
+      const choice = await dialog.showSaveDialog(mainWindow!, {
+        title: 'Сохранить сопоставление товаров', defaultPath: 'Сопоставление зоотоваров.csv',
+        filters: [{ name: 'CSV', extensions: ['csv'] }]
+      })
+      if (choice.canceled || !choice.filePath) return null
+      await require('node:fs/promises').writeFile(choice.filePath, csv, 'utf8')
+      return choice.filePath
+    })
+    ipcMain.handle('pet:session:get', async () => {
+      try { return JSON.parse(await readFile(join(petSessionDir(), 'session.json'), 'utf8')) }
+      catch { return null }
+    })
+    let petSaveQueue = Promise.resolve()
+    ipcMain.handle('pet:session:set', (_event, state) => {
+      const serialized = JSON.stringify(state)
+      if (Buffer.byteLength(serialized) > 24 * 1024 * 1024) throw new Error('Каталоги слишком велики для сохранения.')
+      const operation = petSaveQueue.catch(() => {}).then(async () => {
+        const target = join(petSessionDir(), 'session.json')
+        await require('node:fs/promises').writeFile(target + '.tmp', serialized, 'utf8')
+        await require('node:fs/promises').rename(target + '.tmp', target)
+      })
+      petSaveQueue = operation
+      return operation
+    })
+    ipcMain.handle('pet:setup', async () => {
+      await new Promise<void>((resolve, reject) => {
+        execFile(join(getInstallDir(), 'python', process.platform === 'win32' ? 'python.exe' : 'bin/python'),
+          ['-m', 'pip', 'install', '-r', join(path.dirname(petWorkerScript), 'requirements.txt')],
+          { windowsHide: true, timeout: 240000, maxBuffer: 2 * 1024 * 1024 },
+          (error) => error ? reject(new Error('Не удалось подготовить модуль. Проверьте подключение к интернету.')) : resolve())
+      })
+      return petClient.run({ action: 'status' })
+    })
+
     ipcMain.handle('get:version', () => app.getVersion())
 
     ipcMain.handle('app:info', () => ({
@@ -1967,6 +2107,9 @@ if (!gotTheLock) {
       if (!cleanText || cleanText.length > 300) {
         throw new Error('Введите фразу длиной от 1 до 300 символов.')
       }
+      if (!imageBuffer?.byteLength || imageBuffer.byteLength > 15 * 1024 * 1024) {
+        throw new Error('Выберите изображение размером до 15 МБ.')
+      }
       const status = await startVideoService()
       if (!status.ready) {
         throw new Error(status.error ?? 'Wav2Lip ещё не установлен. Нажмите «Подготовить Video».')
@@ -1974,34 +2117,36 @@ if (!gotTheLock) {
 
       const safeName = String(filename).replace(/[^a-zA-Z0-9._-]/g, '_') || 'portrait.jpg'
       const safeMimeType = String(mimeType).startsWith('image/') ? mimeType : 'image/jpeg'
+      const audio = await renderPiperAudio(cleanText)
+      if (!audio) throw new Error('Локальная озвучка не подготовила аудио для видео.')
+      const form = new FormData()
+      form.append('image', new Blob([imageBuffer], { type: safeMimeType }), safeName)
+      form.append('audio', new Blob([new Uint8Array(audio)], { type: 'audio/wav' }), 'speech.wav')
+      form.append('text', cleanText)
+
+      let response
       try {
-        const speech = await fetch('http://127.0.0.1:8091/speak', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ text: cleanText }),
-          signal: AbortSignal.timeout(120_000)
-        })
-        if (!speech.ok) throw new Error('Локальная озвучка не подготовила аудио для видео.')
-        const audio = await speech.arrayBuffer()
-        const form = new FormData()
-        form.append('image', new Blob([imageBuffer], { type: safeMimeType }), safeName)
-        form.append('audio', new Blob([audio], { type: 'audio/wav' }), 'speech.wav')
-        form.append('text', cleanText)
-        const response = await fetch(`${VIDEO_URL}/generate`, {
+        response = await fetch(`${VIDEO_URL}/generate`, {
           method: 'POST',
           body: form,
-          signal: AbortSignal.timeout(310_000)
+          signal: AbortSignal.timeout(300_000)
         })
-        if (!response.ok) {
-          const payload = await response.json().catch(() => null)
-          throw new Error(payload?.detail ?? 'Wav2Lip не создал видео.')
-        }
-        const video = Buffer.from(await response.arrayBuffer())
-        if (video.length < 1_000) throw new Error('Wav2Lip вернул пустое видео.')
-        return { videoBase64: video.toString('base64'), mimeType: 'video/mp4', device: status.device }
       } catch (error) {
-        const detail = error instanceof Error ? error.message : ''
-        throw new Error(detail || 'Не удалось создать локальное видео.')
+        log.error('video:generate request failed', error?.name, error?.cause?.code)
+        throw new Error(error?.name === 'TimeoutError'
+          ? 'Video не успело завершить генерацию. Попробуйте более короткую фразу.'
+          : 'Связь с локальным Wav2Lip прервалась. Повторите попытку.')
+      }
+      if (!response.ok) {
+        const payload = await response.json().catch(() => null)
+        throw new Error(typeof payload?.detail === 'string' ? payload.detail : 'Wav2Lip не создал видео.')
+      }
+      const video = Buffer.from(await response.arrayBuffer())
+      if (video.length < 1_000) throw new Error('Wav2Lip вернул пустое видео.')
+      return {
+        videoBase64: video.toString('base64'),
+        mimeType: 'video/mp4',
+        device: response.headers.get('x-roma-video-device') ?? status.device
       }
     })
 
@@ -2013,7 +2158,7 @@ if (!gotTheLock) {
     ipcMain.handle('f5:install', () => installF5Service())
     ipcMain.handle('f5:settings', async () => {
       const state = await startF5Service()
-      if (!state.ready) return { voiceId: null }
+      if (!state.available) return { voiceId: null }
       try {
         const response = await fetch(`${F5_URL}/settings`, { signal: AbortSignal.timeout(5_000) })
         return response.ok ? await response.json() : { voiceId: null }
@@ -2023,7 +2168,7 @@ if (!gotTheLock) {
     })
     ipcMain.handle('f5:settings:set', async (_event, voiceId: string | null) => {
       const state = await startF5Service()
-      if (!state.ready) return { voiceId: null, error: state.error ?? 'F5-TTS ещё не установлен.' }
+      if (!state.available) return { voiceId: null, error: state.error ?? 'F5-TTS ещё не установлен.' }
       try {
         const response = await fetch(`${F5_URL}/settings`, {
           method: 'POST',
@@ -2038,7 +2183,7 @@ if (!gotTheLock) {
     })
     ipcMain.handle('f5:voices', async () => {
       const state = await startF5Service()
-      if (!state.ready) return { voices: [], error: state.error ?? 'F5-TTS ещё не установлен.' }
+      if (!state.available) return { voices: [], error: state.error ?? 'F5-TTS ещё не установлен.' }
       try {
         const response = await fetch(`${F5_URL}/voices`, { signal: AbortSignal.timeout(10_000) })
         return response.ok ? { voices: await response.json() } : { voices: [], error: 'Не удалось загрузить образцы голосов.' }
@@ -2048,7 +2193,7 @@ if (!gotTheLock) {
     })
     ipcMain.handle('f5:upload', async (_event, audio: ArrayBuffer, name: string, transcript: string) => {
       const state = await startF5Service()
-      if (!state.ready) return { error: state.error ?? 'Сначала установите F5-TTS.' }
+      if (!state.available) return { error: state.error ?? 'Сначала установите F5-TTS.' }
       try {
         const form = new FormData()
         const filename = name || 'reference.wav'
@@ -2079,7 +2224,7 @@ if (!gotTheLock) {
     })
     ipcMain.handle('f5:speak', async (_event, text: string, voiceId?: string | null) => {
       const state = await startF5Service()
-      if (!state.ready) return { error: state.error ?? 'F5-TTS ещё не установлен.' }
+      if (!state.available) return { error: state.error ?? 'F5-TTS ещё не установлен.' }
       try {
         let selectedVoice = voiceId
         if (!selectedVoice) {
@@ -2428,73 +2573,9 @@ if (!gotTheLock) {
       const text = typeof rawText === 'string' ? rawText.trim().slice(0, 2000) : ''
       if (!text || process.platform !== 'win32') return { spoken: false }
 
-      // Keep an auditable signal without placing a user's chat content in logs.
       log.info('speech:speak', { characterCount: text.length })
-
-      if (speechProcess && !speechProcess.killed) speechProcess.kill()
-
-      const piperPython = join(getInstallDir(), 'python', 'python.exe')
-      const piperScript = join(app.getAppPath(), 'scripts', 'piper-tts.py')
-      const piperVoicesDir = join(getUserDataPath(), 'piper-voices')
-      const piperAudioDir = join(getUserDataPath(), 'piper-audio')
-      const audioPath = join(piperAudioDir, `reply-${Date.now()}.wav`)
-
-      try {
-        writeFileSync(
-          join(getUserDataPath(), 'piper-last-attempt.log'),
-          JSON.stringify({
-            pythonExists: existsSync(piperPython),
-            scriptExists: existsSync(piperScript),
-            modelExists: existsSync(join(piperVoicesDir, 'ru_RU-ruslan-medium.onnx')),
-            modelConfigExists: existsSync(join(piperVoicesDir, 'ru_RU-ruslan-medium.onnx.json')),
-            appPath: app.getAppPath()
-          }, null, 2)
-        )
-      } catch {}
-
-      if (!existsSync(piperPython) || !existsSync(piperScript)) {
-        throw new Error('Локальная озвучка Piper не установлена.')
-      }
-
-      await new Promise<void>((resolve, reject) => {
-        const child = execFile(
-          piperPython,
-          [
-            piperScript,
-            '--voices-dir', piperVoicesDir,
-            '--output', audioPath,
-            '--text-base64', Buffer.from(text, 'utf8').toString('base64')
-          ],
-          { windowsHide: true, timeout: 45_000, maxBuffer: 1024 * 1024 },
-          (error, _stdout, stderr) => {
-          if (speechProcess === child) speechProcess = null
-            if (error && !child.killed) {
-              const diagnostic = {
-                code: (error as any).code ?? null,
-                signal: (error as any).signal ?? null,
-                stderr: String(stderr || '').slice(0, 2000)
-              }
-              try {
-                writeFileSync(join(getUserDataPath(), 'piper-last-error.log'), JSON.stringify(diagnostic, null, 2))
-              } catch {}
-              log.error('speech:piper-failed', diagnostic)
-              reject(new Error('Не удалось подготовить локальный голосовой ответ.'))
-            } else resolve()
-          }
-        )
-        speechProcess = child
-      })
-
-      if (!existsSync(audioPath)) {
-        throw new Error('Локальная озвучка не создала аудиофайл.')
-      }
-
-      const audioBase64 = (await readFile(audioPath)).toString('base64')
-      try {
-        unlinkSync(audioPath)
-      } catch {}
-
-      return { spoken: true, audioBase64 }
+      const audio = await renderPiperAudio(text, true)
+      return audio ? { spoken: true, audioBase64: audio.toString('base64') } : { spoken: false }
     })
 
     ipcMain.handle('speech:stop', async () => {
@@ -2528,10 +2609,11 @@ if (!gotTheLock) {
         const conn = localOnly ? buildLocalConnection() : await getDefaultConnection()
         if (!conn) throw new Error('No connection configured. Set up a connection in Settings first.')
 
-        const url = resolveConnectionUrl(conn)
+        const connectionUrl = resolveConnectionUrl(conn)
+        const url = localOnly ? localVoiceOrigin(connectionUrl) : connectionUrl
 
         // Use stored auth token (relayed from webview), fall back to renderer-provided or contentWindow
-        let token = localOnly ? rendererToken || '' : AUTH_TOKEN || rendererToken || ''
+        let token = localOnly ? await signInForLocalVoice(url) : AUTH_TOKEN || rendererToken || ''
         if (!token) {
           // Scan all webContents to find the Open WebUI webview and read its token
           try {
@@ -2539,8 +2621,7 @@ if (!gotTheLock) {
             const allContents = wc.getAllWebContents()
             for (const contents of allContents) {
               try {
-                const isLocalWebview = contents.session?.getPartition() === 'persist:connection-local'
-                if (contents.getType() === 'webview' && !contents.isDestroyed() && (!localOnly || isLocalWebview)) {
+                if (contents.getType() === 'webview' && !contents.isDestroyed()) {
                   const t = await contents.executeJavaScript(
                     `localStorage.getItem('token') || ''`
                   )
@@ -2552,27 +2633,6 @@ if (!gotTheLock) {
             }
           } catch {
             log.warn('voiceInput:transcribe — could not extract token from webviews')
-          }
-        }
-
-        // The dedicated Voice workspace is intentionally independent from the
-        // visible Chat tab.  If its hidden webview has not restored a session
-        // yet, authenticate the bundled local-only account directly instead of
-        // returning a misleading "Not authenticated" error to the user.
-        if (!token && localOnly) {
-          try {
-            const signInResponse = await fetch(`${url}/api/v1/auths/signin`, {
-              method: 'POST',
-              headers: { 'content-type': 'application/json' },
-              body: JSON.stringify({ email: 'admin@localhost', password: 'admin' })
-            })
-            const session = await signInResponse.json().catch(() => null)
-            if (signInResponse.ok && typeof session?.token === 'string' && session.token) {
-              token = session.token
-              AUTH_TOKEN = token
-            }
-          } catch {
-            log.warn('voiceInput:transcribe — local sign-in fallback failed')
           }
         }
 
@@ -2589,6 +2649,7 @@ if (!gotTheLock) {
           'audio/ogg': { mimeType: 'audio/ogg', filenameExtension: 'ogg' },
           'audio/mp4': { mimeType: 'audio/mp4', filenameExtension: 'm4a' },
           'audio/mpeg': { mimeType: 'audio/mpeg', filenameExtension: 'mp3' },
+          'audio/flac': { mimeType: 'audio/flac', filenameExtension: 'flac' },
           'audio/wav': { mimeType: 'audio/wav', filenameExtension: 'wav' },
           'audio/x-wav': { mimeType: 'audio/wav', filenameExtension: 'wav' }
         }
@@ -2622,7 +2683,8 @@ if (!gotTheLock) {
             'Authorization': `Bearer ${token}`,
             'Content-Type': `multipart/form-data; boundary=${boundary}`
           },
-          body
+          body,
+          ...(localOnly ? { redirect: 'error', signal: AbortSignal.timeout(120_000) } as const : {})
         })
 
         if (!response.ok) {
@@ -2666,6 +2728,10 @@ if (!gotTheLock) {
     ) => {
       return transcribeConversationAudio(audioBuffer, rendererToken, audioMimeType, true)
     })
+
+    ipcMain.handle('voice:reply-local', (_event, messages: unknown) =>
+      requestLocalVoiceReply(resolveConnectionUrl(buildLocalConnection()), messages)
+    )
 
     // Voice input completed — deliver text to chat
     ipcMain.handle('voiceInput:done', async (_event, text: string) => {

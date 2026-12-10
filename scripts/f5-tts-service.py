@@ -12,17 +12,19 @@ import base64
 import json
 import os
 import importlib.util
+import logging
 import sys
 import tempfile
 import time
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import soundfile as sf
 import torch
 import uvicorn
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
@@ -33,7 +35,9 @@ PORT = int(os.environ.get("ROMAWEBUI_SERVICE_PORT", "8093"))
 MAX_AUDIO_BYTES = 25 * 1024 * 1024
 MAX_TEXT_CHARS = 1_500
 SPEAK_TIMEOUT_SECONDS = 180
-VOICE_DIR = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming")) / "open-webui" / "f5-voices"
+VOICE_DIR = Path(os.environ.get("ROMAWEBUI_F5_VOICE_DIR") or (
+    Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming")) / "open-webui" / "f5-voices"
+))
 VOICE_INDEX = VOICE_DIR / "voices.json"
 SETTINGS_FILE = VOICE_DIR / "settings.json"
 app = FastAPI(title="RomaWebUI F5-TTS", docs_url=None, redoc_url=None)
@@ -47,6 +51,8 @@ app.add_middleware(
 engine: Any | None = None
 device = "cuda" if torch.cuda.is_available() else "cpu"
 device_warning: str | None = None
+engine_lock = asyncio.Lock()
+logger = logging.getLogger("uvicorn.error")
 
 
 class SpeakRequest(BaseModel):
@@ -115,11 +121,25 @@ def lookup_voice(voice_id: str) -> dict[str, Any]:
     raise HTTPException(status_code=404, detail="Выбранный образец голоса не найден.")
 
 
+def load_reference_audio(source: str) -> tuple[torch.Tensor, int]:
+    samples, sample_rate = sf.read(source, dtype="float32", always_2d=True)
+    return torch.from_numpy(samples.T.copy()), sample_rate
+
+
 def get_engine() -> Any:
     global engine
     if engine is None:
         from f5_tts.api import F5TTS
 
+        if os.name == "nt":
+            from f5_tts.infer import utils_infer
+
+            # F5 passes a preprocessed PCM WAV here. Decode it without
+            # TorchCodec's separate Windows FFmpeg DLL dependency.
+            utils_infer.torchaudio = SimpleNamespace(
+                load=load_reference_audio,
+                transforms=utils_infer.torchaudio.transforms,
+            )
         engine = F5TTS(device=device)
     return engine
 
@@ -140,8 +160,11 @@ def synthesize(voice: dict[str, Any], text: str) -> bytes:
 
     with tempfile.TemporaryDirectory(prefix="roma-f5-") as output_dir:
         output = Path(output_dir) / "speech.wav"
+        input_wav = Path(output_dir) / "reference.wav"
+        samples, sample_rate = sf.read(reference, dtype="float32")
+        sf.write(input_wav, samples, sample_rate, subtype="PCM_16")
         get_engine().infer(
-            ref_file=str(reference),
+            ref_file=str(input_wav),
             ref_text=voice.get("transcript", ""),
             gen_text=text,
             file_wave=str(output),
@@ -165,17 +188,35 @@ async def synthesize_with_fallback(voice: dict[str, Any], text: str) -> bytes:
 
 @app.get('/health')
 def health() -> dict[str, Any]:
-    # Do not advertise readiness merely because FastAPI started. A stale
-    # process can run this file with the general RomaWebUI Python interpreter,
-    # where F5-TTS itself is not installed.
     return {
-        "ready": True,
+        "serviceReady": True,
+        "ready": engine is not None,
         "installed": True,
         "f5Installed": importlib.util.find_spec("f5_tts") is not None,
         "python": sys.executable,
         "device": device,
         "warning": device_warning,
     }
+
+
+@app.post('/prepare')
+async def prepare() -> dict[str, Any]:
+    async with engine_lock:
+        try:
+            try:
+                await asyncio.to_thread(get_engine)
+            except torch.cuda.OutOfMemoryError:
+                if device != "cuda":
+                    raise
+                move_engine_to_cpu()
+                await asyncio.to_thread(get_engine)
+        except Exception as error:
+            logger.exception("F5-TTS model preparation failed")
+            raise HTTPException(
+                status_code=503,
+                detail="Не удалось загрузить модель F5-TTS и вокодер. Проверьте доступ к Hugging Face и повторите.",
+            ) from error
+    return health()
 
 
 @app.get('/voices')
@@ -200,7 +241,7 @@ def update_settings(request: SettingsRequest) -> dict[str, Any]:
 
 
 @app.post('/voices')
-async def add_voice(audio: UploadFile = File(...), transcript: str = "") -> JSONResponse:
+async def add_voice(audio: UploadFile = File(...), transcript: str = Form("")) -> JSONResponse:
     if not audio.content_type or not audio.content_type.startswith("audio/"):
         raise HTTPException(status_code=400, detail="Нужен аудиофайл WAV, MP3, FLAC или OGG.")
     payload = await audio.read()
@@ -248,12 +289,14 @@ async def speak(request: SpeakRequest) -> Response:
         raise HTTPException(status_code=400, detail="Текст должен содержать от 1 до 1500 символов.")
     voice = lookup_voice(request.voiceId)
     try:
-        audio = await synthesize_with_fallback(voice, text)
+        async with engine_lock:
+            audio = await synthesize_with_fallback(voice, text)
     except TimeoutError as error:
         raise HTTPException(status_code=504, detail="F5-TTS не успел подготовить ответ.") from error
     except HTTPException:
         raise
     except Exception as error:
+        logger.error("F5-TTS synthesis failed (%s)", type(error).__name__)
         raise HTTPException(status_code=503, detail="Не удалось подготовить локальный голосовой ответ.") from error
     return Response(content=audio, media_type="audio/wav")
 

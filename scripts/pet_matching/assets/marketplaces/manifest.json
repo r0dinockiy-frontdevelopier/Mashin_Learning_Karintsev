@@ -1,0 +1,19 @@
+{
+  "synthetic": true,
+  "seed": 20261209,
+  "date": "2026-12-09",
+  "note": "Artificial educational cards. Not scraped, not official Ozon/WB export schemas. Prices and GTINs are invented.",
+  "catalogs": {
+    "ozon": 240,
+    "wb": 256
+  },
+  "sharedProducts": 192,
+  "ozonOnly": 48,
+  "wbOnly": 48,
+  "extraWbSellerOffers": 16,
+  "sha256": {
+    "ozon-synthetic.csv": "cefd4f22ae8c75d1f0c2b8dba3c47f2268bcf8c7f70dae5715b743a7bf9bb4dd",
+    "wb-synthetic.csv": "5dd3a9880c626258d17e0e96e153bdc3b158cf6085806ed009f0f02533d0ce45",
+    "ground-truth.json": "bb8304bed82672016ae12852e3aece80cf5104b02ef4447c04f43a92c9329782"
+  }
+}

@@ -1,6 +1,6 @@
 <script lang="ts">
   type Voice = { id: string; name: string; durationSeconds: number }
-  type State = { ready?: boolean; installed?: boolean; device?: string; error?: string }
+  type State = { ready?: boolean; available?: boolean; installed?: boolean; device?: string; error?: string }
   type VoiceStudioApi = {
     getStatus: () => Promise<State>
     install: () => Promise<State>
@@ -28,10 +28,12 @@
     status = await getVoiceStudioApi()?.getStatus() ?? { ready: false, error: 'Нет доступа к локальному модулю.' }
     const settings = await getVoiceStudioApi()?.getSettings()
     activeVoiceId = settings?.voiceId ?? null
-    if (status.ready) {
+    if (status.available) {
       const response = await getVoiceStudioApi()?.listVoices()
       voices = response?.voices ?? []
-      message = response?.error ?? `F5-TTS готов${status.device ? ` (${status.device.toUpperCase()})` : ''}.`
+      message = response?.error ?? (status.ready
+        ? `F5-TTS готов${status.device ? ` (${status.device.toUpperCase()})` : ''}.`
+        : 'Образцы доступны. Для проверки синтеза подготовьте модель F5-TTS.')
     } else {
       message = status.installed === false
         ? 'F5-TTS не установлен. Обычная озвучка Piper уже работает и остаётся выбором по умолчанию.'
@@ -43,8 +45,9 @@
     installing = true
     message = 'Устанавливаю F5-TTS локально. Первый запуск может занять несколько минут.'
     try {
-      status = await getVoiceStudioApi()?.install() ?? { ready: false }
+      const prepared = await getVoiceStudioApi()?.install()
       await refresh()
+      if (prepared?.error) message = prepared.error
     } finally {
       installing = false
     }
@@ -136,7 +139,7 @@
       </div>
     </section>
 
-    {#if status.ready}
+    {#if status.available}
       <section class="mt-6 rounded-2xl border border-sky-300/30 bg-[#0c2c58] p-5">
         <h2 class="text-xl font-semibold">Добавить образец</h2>
         <p class="mt-2 text-sm text-slate-300">Поддерживаются WAV, MP3, FLAC и OGG. Оптимально: чистая речь длительностью 5–30 секунд.</p>

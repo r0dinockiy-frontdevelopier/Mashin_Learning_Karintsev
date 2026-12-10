@@ -1,0 +1,30 @@
+{
+  "pairClassification": {
+    "pairs": 324,
+    "positives": 72,
+    "negatives": 252,
+    "precision": 0.9,
+    "recall": 1.0,
+    "f1": 0.9473684210526315,
+    "tp": 72,
+    "fp": 8,
+    "fn": 0,
+    "tn": 244
+  },
+  "catalogMatching": {
+    "leftProducts": 24,
+    "rightProducts": 24,
+    "automaticMatches": 22,
+    "correctAutomatic": 22,
+    "automaticPrecision": 1.0,
+    "automaticCoverage": 0.9166666666666666,
+    "correctTopCandidate": 24,
+    "summary": {
+      "match": 22,
+      "review": 2,
+      "unmatched": 0
+    },
+    "inferenceSeconds": 0.02074009999887494
+  },
+  "note": "Synthetic held-out families. Catalog metrics include candidate generation and abstention; pair metrics do not."
+}

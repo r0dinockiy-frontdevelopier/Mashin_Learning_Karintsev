@@ -1,0 +1,158 @@
+{
+  "dataOrigin": "Полностью синтетические учебные данные; не выгрузка маркетплейсов.",
+  "seed": 42,
+  "records": 432,
+  "canonicalProducts": 144,
+  "families": 36,
+  "splitGroups": {
+    "train": [
+      "family-1-3",
+      "family-2-0",
+      "family-0-5",
+      "family-4-3",
+      "family-5-2",
+      "family-3-1",
+      "family-5-0",
+      "family-4-1",
+      "family-3-4",
+      "family-4-2",
+      "family-5-1",
+      "family-1-4",
+      "family-1-5",
+      "family-4-4",
+      "family-1-2",
+      "family-3-2",
+      "family-2-4",
+      "family-5-5",
+      "family-1-0",
+      "family-4-0",
+      "family-0-0",
+      "family-5-4",
+      "family-2-1",
+      "family-3-0"
+    ],
+    "validation": [
+      "family-0-2",
+      "family-5-3",
+      "family-4-5",
+      "family-3-3",
+      "family-0-3",
+      "family-3-5"
+    ],
+    "test": [
+      "family-0-4",
+      "family-2-2",
+      "family-2-3",
+      "family-2-5",
+      "family-0-1",
+      "family-1-1"
+    ]
+  },
+  "sklearnVersion": "1.9.1",
+  "thresholdSelection": "Maximum validation F1; highest threshold breaks ties.",
+  "threshold": 0.84,
+  "vocabularySize": 672,
+  "features": [
+    "char_cosine",
+    "token_jaccard",
+    "sequence_ratio",
+    "brand_same",
+    "brand_different",
+    "category_same",
+    "category_different",
+    "animal_same",
+    "animal_different",
+    "flavor_same",
+    "flavor_different",
+    "amount_same",
+    "amount_different",
+    "unit_same",
+    "unit_different",
+    "pack_same",
+    "pack_different",
+    "size_same",
+    "size_different",
+    "color_same",
+    "color_different",
+    "variant_same",
+    "variant_different",
+    "gtin_same",
+    "gtin_different",
+    "missing_fraction"
+  ],
+  "splits": {
+    "train": {
+      "families": 24,
+      "pairs": 1440
+    },
+    "validation": {
+      "families": 6,
+      "pairs": 360
+    },
+    "test": {
+      "families": 6,
+      "pairs": 324
+    }
+  },
+  "train": {
+    "pairs": 1440,
+    "positives": 288,
+    "negatives": 1152,
+    "precision": 0.9442622950819672,
+    "recall": 1.0,
+    "f1": 0.9713322091062394,
+    "tp": 288,
+    "fp": 17,
+    "fn": 0,
+    "tn": 1135
+  },
+  "validation": {
+    "pairs": 360,
+    "positives": 72,
+    "negatives": 288,
+    "precision": 0.96,
+    "recall": 1.0,
+    "f1": 0.9795918367346939,
+    "tp": 72,
+    "fp": 3,
+    "fn": 0,
+    "tn": 285
+  },
+  "test": {
+    "pairs": 324,
+    "positives": 72,
+    "negatives": 252,
+    "precision": 0.9,
+    "recall": 1.0,
+    "f1": 0.9473684210526315,
+    "tp": 72,
+    "fp": 8,
+    "fn": 0,
+    "tn": 244
+  },
+  "baseline": {
+    "pairs": 324,
+    "positives": 72,
+    "negatives": 252,
+    "precision": 0.3507853403141361,
+    "recall": 0.9305555555555556,
+    "f1": 0.5095057034220533,
+    "tp": 67,
+    "fp": 124,
+    "fn": 5,
+    "tn": 128
+  },
+  "withAttributeChecks": {
+    "pairs": 324,
+    "positives": 72,
+    "negatives": 252,
+    "precision": 0.9,
+    "recall": 1.0,
+    "f1": 0.9473684210526315,
+    "tp": 72,
+    "fp": 8,
+    "fn": 0,
+    "tn": 244
+  },
+  "corpusSha256": "5eeb9df77aea7a3d94b7535552f5659f814571744ac64f5abdbc3f9abcfe14a8"
+}

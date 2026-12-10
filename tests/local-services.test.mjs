@@ -15,19 +15,17 @@ test('local service launcher permits only the IPv4 loopback address', async () =
   })
 })
 
-test('desktop launcher starts vision but keeps F5-TTS lazy', async () => {
+test('desktop launcher leaves vision and F5-TTS to their workspace instead of delaying the window', async () => {
   const source = await readFile(new URL('../scripts/dev.mjs', import.meta.url), 'utf8')
-
-  assert.match(source, /VISION_PORT\s*=\s*Number\(process\.env\.ROMAWEBUI_VISION_PORT \|\| 8092\)/)
-  assert.match(source, /ensureLocalService\(\{[\s\S]*name:\s*'YOLO'/)
-  assert.match(source, /f5-tts-service\.py/)
+  assert.doesNotMatch(source, /await startVisionService\(\)/)
   assert.doesNotMatch(source, /await startF5Service\(\)/)
+  assert.match(source, /ROMAWEBUI_EXTERNAL_BACKEND: '1'/)
 })
 
 test('desktop launcher stops only the companion services it started when Electron closes normally', async () => {
   const source = await readFile(new URL('../scripts/dev.mjs', import.meta.url), 'utf8')
 
-  assert.match(source, /const stopManagedServices = \(\) =>/)
+  assert.match(source, /const stopManagedServices = async \(\) =>/)
   assert.match(source, /child\.on\('exit',[\s\S]*stopManagedServices\(\)/)
-  assert.match(source, /visionService\?\.process\?\.kill\(\)/)
+  assert.match(source, /\[backendProcess, ttsProcess, knowledgeProcess\]/)
 })

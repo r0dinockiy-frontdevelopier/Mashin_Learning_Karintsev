@@ -57,6 +57,14 @@ const api = {
 
   // App
   getAppInfo: () => ipcRenderer.invoke('app:info'),
+  getPetMatchingStatus: () => ipcRenderer.invoke('pet:status'),
+  preparePetMatching: () => ipcRenderer.invoke('pet:setup'),
+  getPetMatchingDemo: () => ipcRenderer.invoke('pet:demo'),
+  importPetCatalog: (data: ArrayBuffer, filename: string) => ipcRenderer.invoke('pet:import', data, filename),
+  matchPetCatalogs: (left: unknown[], right: unknown[]) => ipcRenderer.invoke('pet:match', left, right),
+  exportPetMatches: (rows: unknown[]) => ipcRenderer.invoke('pet:export', rows),
+  getPetMatchingSession: () => ipcRenderer.invoke('pet:session:get'),
+  savePetMatchingSession: (state: unknown) => ipcRenderer.invoke('pet:session:set', state),
   getVersion: () => ipcRenderer.invoke('get:version'),
   resetApp: () => ipcRenderer.invoke('app:reset'),
   getDefaultDataPath: () => ipcRenderer.invoke('app:defaultDataPath'),
@@ -212,7 +220,9 @@ const api = {
   transcribeVoice: (audio: ArrayBuffer, token?: string, mimeType?: string) =>
     ipcRenderer.invoke('voice:transcribe', audio, token, mimeType),
   transcribeLocalVoice: (audio: ArrayBuffer, token?: string, mimeType?: string) =>
-    ipcRenderer.invoke('voice:transcribe-local', audio, token, mimeType)
+    ipcRenderer.invoke('voice:transcribe-local', audio, token, mimeType),
+  replyLocalVoice: (messages: { role: 'user' | 'assistant'; content: string }[]) =>
+    ipcRenderer.invoke('voice:reply-local', messages)
 }
 
 if (process.contextIsolated) {

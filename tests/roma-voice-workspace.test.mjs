@@ -27,29 +27,21 @@ test('RomaAI Voice uses a transcript-free reactive microphone surface', async ()
   assert.match(workspace, /AbortController/)
 })
 
-test('Voice sends its turn through the already authenticated local chat', async () => {
-  const [guest, content, preload] = await Promise.all([
-    read('../src/preload/content-preload.ts'),
-    read('../src/renderer/src/lib/components/Main/Connections/Content.svelte'),
+test('Voice sends its own conversation through the native local bridge', async () => {
+  const [workspace, preload] = await Promise.all([
+    read('../src/renderer/src/lib/components/RomaVoiceWorkspace.svelte'),
     read('../src/preload/index.ts')
   ])
 
-  assert.match(guest, /roma:voice-turn/)
-  assert.match(guest, /roma:voice-turn-result/)
-  assert.match(guest, /setChatComposerText/)
-  assert.match(guest, /waitForAssistantResponse/)
-  assert.match(content, /bindVoiceTurnWebview/)
-  assert.match(content, /roma:voice-turn-result/)
-  assert.match(content, /Чат ещё загружается/)
-  assert.match(content, /persist:connection-local/)
-  assert.match(content, /webviewReady/)
+  assert.match(workspace, /electronAPI\.replyLocalVoice\(messages\)/)
+  assert.match(preload, /voice:reply-local/)
   assert.match(preload, /transcribeLocalVoice/)
   assert.match(preload, /voice:transcribe-local/)
   assert.match(preload, /getF5Status/)
   assert.match(preload, /installF5/)
 })
 
-test('Voice transcribes through the local native bridge and obtains its own local token if the hidden chat is not signed in', async () => {
+test('Voice transcribes through the native bridge with its own local session', async () => {
   const [workspace, main] = await Promise.all([
     read('../src/renderer/src/lib/components/RomaVoiceWorkspace.svelte'),
     read('../src/main/index.ts')
@@ -58,9 +50,7 @@ test('Voice transcribes through the local native bridge and obtains its own loca
   assert.match(workspace, /window\.electronAPI\.transcribeLocalVoice/)
   assert.match(workspace, /await audio\.arrayBuffer\(\),\s*undefined/)
   assert.doesNotMatch(workspace, /requestVoiceTranscription/)
-  assert.match(main, /api\/v1\/auths\/signin/)
-  assert.match(main, /email:\s*'admin@localhost'/)
-  assert.match(main, /localOnly/)
+  assert.match(main, /localOnly \? await signInForLocalVoice\(url\)/)
 })
 
 test('Voice settings expose an explicit audio-file picker and show the chosen filename', async () => {
@@ -98,6 +88,11 @@ test('Voice records a personal sample with a supported codec and converts WebM t
   assert.doesNotMatch(workspace, /Этот браузер не поддерживает запись OGG/)
 })
 
+test('the desktop shell permits local Blob audio replies and sample previews', async () => {
+  const page = await read('../src/renderer/index.html')
+  assert.match(page, /media-src [^;]*\bblob:/)
+})
+
 test('the local Open WebUI guest relays its sign-in token before native Voice starts transcription', async () => {
   const [guest, content, main] = await Promise.all([
     read('../src/preload/content-preload.ts'),
@@ -113,13 +108,15 @@ test('the local Open WebUI guest relays its sign-in token before native Voice st
   assert.match(main, /'ru'/)
 })
 
-test('F5 status does not report a stale non-F5 Python service as ready', async () => {
+test('F5 reports a running service separately from a prepared engine', async () => {
   const [main, service] = await Promise.all([
     read('../src/main/index.ts'),
     read('../scripts/f5-tts-service.py')
   ])
 
-  assert.match(main, /payload\?\.ready && payload\?\.f5Installed/)
+  assert.match(main, /payload\?\.serviceReady && payload\?\.f5Installed/)
+  assert.match(service, /"ready": engine is not None/)
+  assert.match(service, /@app\.post\('\/prepare'\)/)
   assert.match(service, /"f5Installed"/)
   assert.match(service, /find_spec\("f5_tts"\)/)
 })

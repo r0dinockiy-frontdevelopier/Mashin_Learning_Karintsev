@@ -113,7 +113,7 @@ test('browser fallback uses the same Windows Open WebUI executable as Electron',
   assert.match(source, /const child = spawn\(command, args, \{ env, stdio: 'inherit' \}\)/)
 })
 
-test('development starts the backend before Electron without opening a browser window', async () => {
+test('development manages a local backend without opening a browser window', async () => {
   const devSource = await readFile(new URL('../scripts/dev.mjs', import.meta.url), 'utf8')
   const backendSource = await readFile(new URL('../scripts/backend.mjs', import.meta.url), 'utf8')
 
@@ -164,14 +164,14 @@ test('the local desktop RAG uses pgvector settings compatible with qwen3-embeddi
   }
 })
 
-test('development provisions the fixed Qwen knowledge base before Electron opens', async () => {
+test('development provisions the fixed Qwen knowledge base in the background', async () => {
   const [devSource, provisionSource] = await Promise.all([
     readFile(new URL('../scripts/dev.mjs', import.meta.url), 'utf8'),
     readFile(new URL('../scripts/provision-rag.mjs', import.meta.url), 'utf8')
   ])
 
   assert.match(devSource, /const provisionRagScript = path\.join\(ROOT, 'scripts', 'provision-rag\.mjs'\)/)
-  assert.match(devSource, /await provisionRag\(\)/)
+  assert.match(devSource, /prepareKnowledge: provisionRag/)
   assert.match(provisionSource, /RomaWebUI: локальная база знаний/)
   assert.match(provisionSource, /QWEN_BASE_MODEL_ID = 'qwen2\.5:3b'/)
   assert.match(provisionSource, /qwen2\.5:3b/)
@@ -224,5 +224,5 @@ test('the desktop launcher starts the current RomaWebUI build instead of activat
   assert.doesNotMatch(source, /AppActivate/)
   assert.doesNotMatch(source, /Win32_Process WHERE Name = 'electron\.exe'/)
   assert.match(hostSource, /dev\.mjs/)
-  assert.match(hostSource, /& \$nodePath \$devScript/)
+  assert.match(hostSource, /Start-Process -FilePath \$nodePath/)
 })

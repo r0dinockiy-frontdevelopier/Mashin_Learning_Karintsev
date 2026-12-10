@@ -84,7 +84,9 @@
       outputUrl = URL.createObjectURL(new Blob([bytes], { type: payload.mimeType ?? 'video/mp4' }))
       message = `Видео готово${payload.device ? ` · ${payload.device}` : ''}.`
     } catch (error) {
-      message = error instanceof Error ? error.message : 'Не удалось создать видео.'
+      message = error instanceof Error
+        ? error.message.replace(/^Error invoking remote method 'video:generate': (?:Error: )?/, '')
+        : 'Не удалось создать видео.'
     } finally {
       generating = false
     }

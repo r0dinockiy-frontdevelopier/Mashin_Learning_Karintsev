@@ -18,11 +18,11 @@
  * Использование:  npm run dev
  */
 
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { ensureLocalService } from './local-service.mjs'
+import { activateDesktop, desktopPipe, startDesktop } from './desktop-startup.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const PORT = Number(process.env.WEBUI_PORT || 8080)
@@ -32,12 +32,7 @@ const provisionRagScript = path.join(ROOT, 'scripts', 'provision-rag.mjs')
 const ttsScript = path.join(ROOT, 'scripts', 'piper-tts-server.mjs')
 const TTS_PORT = Number(process.env.ROMAWEBUI_TTS_PORT || 8091)
 const TTS_HEALTH = `http://127.0.0.1:${TTS_PORT}/health`
-const visionScript = path.join(ROOT, 'scripts', 'yolo-service.py')
-const VISION_PORT = Number(process.env.ROMAWEBUI_VISION_PORT || 8092)
-const visionPython = path.join(process.env.APPDATA || '', 'open-webui', 'vision-python', 'Scripts', 'python.exe')
-// F5 is deliberately declared but not started here: it is installed and
-// launched only after the user opens the "Мой голос" workflow.
-const f5Script = path.join(ROOT, 'scripts', 'f5-tts-service.py')
+// YOLO and F5-TTS are started lazily by Electron when their workspace is used.
 
 const isWin = process.platform === 'win32'
 const BIN_DIR = path.join(ROOT, 'node_modules', '.bin')
@@ -71,6 +66,12 @@ function resolveCli(pkg, binName) {
 // 1. Критично: убираем переменную, ломающую запуск Electron
 delete process.env.ELECTRON_RUN_AS_NODE
 
+const activationPipe = desktopPipe(ROOT)
+if (await activateDesktop(activationPipe)) {
+  console.log('[+] Открыто уже запущенное окно RomaWebUI.')
+  process.exit(0)
+}
+
 const isBackendReady = async () => {
   try {
     const res = await fetch(HEALTH, { signal: AbortSignal.timeout(1500) })
@@ -82,38 +83,47 @@ const isBackendReady = async () => {
 
 let backendProcess = null
 let ttsProcess = null
-let visionService = null
+let knowledgeProcess = null
+const startupController = new AbortController()
 
 // Only services started by this launcher are stored in these variables. This
 // lets a normal window close release their ports without touching an already
 // running backend that the user started separately.
-const stopManagedServices = () => {
-  try {
-    backendProcess?.kill()
-  } catch {}
-  try {
-    ttsProcess?.kill()
-  } catch {}
-  try {
-    visionService?.process?.kill()
-  } catch {}
+const stopManagedServices = async () => {
+  startupController.abort()
+  await Promise.all([backendProcess, ttsProcess, knowledgeProcess].filter(Boolean).map((service) => {
+    if (!service.pid || service.exitCode !== null || service.signalCode !== null) return
+    if (!isWin) { try { service.kill() } catch {}; return }
+    // backend.mjs owns a Python child: release that child too, rather than
+    // leaving an orphaned server after the window closes.
+    return new Promise((resolve) => {
+      execFile('taskkill.exe', ['/PID', String(service.pid), '/T', '/F'], { windowsHide: true }, () => resolve())
+    })
+  }))
 }
 
 async function waitForBackend() {
+  startupController.signal.throwIfAborted()
   if (await isBackendReady()) return
+  startupController.signal.throwIfAborted()
   if (!existsSync(backendScript)) {
     throw new Error('Не найден scripts/backend.mjs')
   }
 
-console.log(`[i] Запускаю RomaWebUI на http://127.0.0.1:${PORT}…`)
+  console.log(`[i] Запускаю RomaWebUI на http://127.0.0.1:${PORT}…`)
   backendProcess = spawn(process.execPath, [backendScript], {
     cwd: ROOT,
     env: { ...process.env, WEBUI_OPEN_BROWSER: '0' },
     stdio: 'inherit',
     windowsHide: true
   })
+  let spawnError
+  backendProcess.on('error', (error) => { spawnError = error })
 
   for (let attempt = 0; attempt < 240; attempt++) {
+    startupController.signal.throwIfAborted()
+    if (spawnError) throw spawnError
+    if (backendProcess.exitCode !== null) throw new Error(`Сервер завершился с кодом ${backendProcess.exitCode}`)
     if (await isBackendReady()) {
       console.log(`[+] Бэкенд готов: http://127.0.0.1:${PORT}\n`)
       return
@@ -135,7 +145,9 @@ async function isTtsReady() {
 }
 
 async function startTts() {
+  startupController.signal.throwIfAborted()
   if (await isTtsReady()) return
+  startupController.signal.throwIfAborted()
   if (!existsSync(ttsScript)) throw new Error('Не найден scripts/piper-tts-server.mjs')
 
   console.log('[i] Запускаю локальную озвучку…')
@@ -145,51 +157,34 @@ async function startTts() {
     stdio: 'inherit',
     windowsHide: true
   })
+  let spawnError
+  ttsProcess.on('error', (error) => { spawnError = error })
 
   for (let attempt = 0; attempt < 20; attempt++) {
+    startupController.signal.throwIfAborted()
+    if (spawnError) throw spawnError
+    if (ttsProcess.exitCode !== null) throw new Error(`Piper завершился с кодом ${ttsProcess.exitCode}`)
     if (await isTtsReady()) return
     await new Promise((resolve) => setTimeout(resolve, 250))
   }
   throw new Error('локальная озвучка Piper не запустилась')
 }
 
-async function startVisionService() {
-  if (!existsSync(visionPython)) {
-    console.log('[i] YOLO будет установлен при первом открытии раздела «Зрение».')
-    return
-  }
-  console.log('[i] Запускаю локальное зрение YOLO…')
-  try {
-    visionService = await ensureLocalService({
-      name: 'YOLO',
-      script: visionScript,
-      port: VISION_PORT,
-      healthPath: '/health',
-      cwd: ROOT,
-      command: visionPython,
-      args: [visionScript]
-    })
-  } catch (error) {
-    // Vision is optional. A partial first-time installation must never prevent
-    // the local chat from starting.
-    console.warn(`[!] YOLO пока не готов: ${error.message}`)
-  }
-}
-
 async function provisionRag() {
+  startupController.signal.throwIfAborted()
   if (!existsSync(provisionRagScript)) {
     throw new Error('Не найден scripts/provision-rag.mjs')
   }
 
   const exitCode = await new Promise((resolve, reject) => {
-    const provisioning = spawn(process.execPath, [provisionRagScript], {
+    knowledgeProcess = spawn(process.execPath, [provisionRagScript], {
       cwd: ROOT,
       env: process.env,
       stdio: 'inherit',
       windowsHide: true
     })
-    provisioning.on('error', reject)
-    provisioning.on('exit', (code) => resolve(code ?? 1))
+    knowledgeProcess.on('error', reject)
+    knowledgeProcess.on('exit', (code) => resolve(code ?? 1))
   })
 
   if (exitCode !== 0) throw new Error('не удалось подготовить локальную базу знаний')
@@ -202,25 +197,12 @@ const watcher = setInterval(async () => {
 
 console.log('=== Запускаю приложение RomaWebUI ===\n')
 
-try {
-  await startTts()
-  await waitForBackend()
-  backendUp = true
-  await startVisionService()
-  await provisionRag()
-} catch (error) {
-  clearInterval(watcher)
-  stopManagedServices()
-  console.error(`\n[X] Не удалось запустить Open WebUI: ${error.message}`)
-  process.exit(1)
-}
-
 // Запускаем electron-vite напрямую из node_modules/.bin: так не нужен shell,
 // а значит не нужны и предупреждения о неэкранированных аргументах.
 const evBin = resolveCli('electron-vite', 'electron-vite')
 if (!evBin) {
   clearInterval(watcher)
-  stopManagedServices()
+  await stopManagedServices()
   console.error('[X] Не найден electron-vite в node_modules — выполните npm install')
   process.exit(1)
 }
@@ -232,20 +214,28 @@ const isJsEntry = evBin.endsWith('.js') || evBin.endsWith('.cjs') || evBin.endsW
 // switch through electron-vite makes Electron apply it during native startup.
 const electronArgs = isWin ? ['--no-sandbox'] : []
 const devArgs = ['dev', ...(electronArgs.length ? ['--', ...electronArgs] : [])]
-const child = isJsEntry
-  ? spawn(process.execPath, [evBin, ...devArgs], { cwd: ROOT, env: process.env, stdio: 'inherit' })
-  : spawn(evBin, devArgs, { cwd: ROOT, env: process.env, stdio: 'inherit' })
+const electronEnv = { ...process.env, ROMAWEBUI_EXTERNAL_BACKEND: '1', ROMAWEBUI_LAUNCH_PIPE: activationPipe }
+const { child } = startDesktop({
+  openWindow: () => isJsEntry
+    ? spawn(process.execPath, [evBin, ...devArgs], { cwd: ROOT, env: electronEnv, stdio: 'inherit', windowsHide: true })
+    : spawn(evBin, devArgs, { cwd: ROOT, env: electronEnv, stdio: 'inherit', windowsHide: true }),
+  prepareBackend: async () => { await waitForBackend(); backendUp = true },
+  prepareSpeech: startTts,
+  prepareKnowledge: provisionRag,
+  onError: (name, error) => console.warn(`[!] ${name}: ${error.message}`),
+  signal: startupController.signal
+})
 
-child.on('error', (e) => {
+child.on('error', async (e) => {
   clearInterval(watcher)
-  stopManagedServices()
+  await stopManagedServices()
   console.error(`\n[X] Не удалось запустить electron-vite: ${e.message}`)
   process.exit(1)
 })
 
-child.on('exit', (code) => {
+child.on('exit', async (code) => {
   clearInterval(watcher)
-  stopManagedServices()
+  await stopManagedServices()
   console.log('')
 
   const crashed = code !== 0 && code !== null
@@ -269,9 +259,9 @@ child.on('exit', (code) => {
 })
 
 for (const sig of ['SIGINT', 'SIGTERM']) {
-  process.on(sig, () => {
+  process.on(sig, async () => {
     clearInterval(watcher)
-    stopManagedServices()
+    await stopManagedServices()
     try {
       child.kill()
     } catch {}

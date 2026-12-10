@@ -728,34 +728,6 @@ const submitVoicePrompt = async (text: string) => {
   return answer
 }
 
-const runRomaVoiceTurn = async (data: { requestId?: string; text?: string }) => {
-  if (!data?.requestId || !data.text?.trim()) return
-
-  try {
-    const answer = await submitVoicePrompt(data.text)
-    if (!answer?.text?.trim()) {
-      throw new Error('Модель не вернула ответ. Повторите попытку.')
-    }
-    ipcRenderer.sendToHost('webview:event', {
-      type: 'roma:voice-turn-result',
-      data: { requestId: data.requestId, text: answer.text }
-    })
-  } catch (error) {
-    ipcRenderer.sendToHost('webview:event', {
-      type: 'roma:voice-turn-result',
-      data: {
-        requestId: data.requestId,
-        error: error instanceof Error ? error.message : 'Не удалось отправить голосовой запрос.'
-      }
-    })
-  }
-}
-
-eventCallbacks.push((data) => {
-  if (data?.type === 'roma:voice-turn') void runRomaVoiceTurn(data.data)
-  if (data?.type === 'roma:voice-transcribe') void runRomaVoiceTranscription(data.data)
-})
-
 const waitForAssistantResponse = () => {
   const existing = new Set(
     Array.from(document.querySelectorAll<HTMLButtonElement>('button')).map((button) => button.id).filter(Boolean)
@@ -822,38 +794,6 @@ const transcribeVoiceConversationAudio = async (audio: Blob) => {
   }
 
   return response.json()
-}
-
-const runRomaVoiceTranscription = async (data: {
-  requestId?: string
-  audio?: ArrayBuffer
-  mimeType?: string
-}) => {
-  if (!data?.requestId || !data.audio || data.audio.byteLength === 0) return
-
-  try {
-    // The guest page owns the Open WebUI login session.  Sending the audio to
-    // this helper keeps that session intact instead of relying on a separate
-    // Electron token relay that may not exist just after startup.
-    const result = await transcribeVoiceConversationAudio(
-      new Blob([data.audio], { type: data.mimeType || 'audio/webm' })
-    )
-    const text = result?.text?.trim()
-    if (!text) throw new Error('Речь не распознана. Попробуйте сказать фразу ещё раз.')
-
-    ipcRenderer.sendToHost('webview:event', {
-      type: 'roma:voice-transcribe-result',
-      data: { requestId: data.requestId, text }
-    })
-  } catch (error) {
-    ipcRenderer.sendToHost('webview:event', {
-      type: 'roma:voice-transcribe-result',
-      data: {
-        requestId: data.requestId,
-        error: error instanceof Error ? error.message : 'Не удалось распознать речь.'
-      }
-    })
-  }
 }
 
 const finishVoiceConversationTurn = async () => {

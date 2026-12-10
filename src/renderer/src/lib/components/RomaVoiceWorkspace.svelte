@@ -1,9 +1,8 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte'
-  import { requestVoiceTurn } from '../roma/voice-turn-bridge'
 
   type Voice = { id: string; name: string; durationSeconds?: number }
-  type F5State = { ready?: boolean; installed?: boolean; device?: string; error?: string }
+  type F5State = { ready?: boolean; available?: boolean; installed?: boolean; device?: string; error?: string }
   type VoicePhase = 'ready' | 'listening' | 'thinking' | 'speaking' | 'error'
 
   const SILENCE_THRESHOLD = 0.018
@@ -55,6 +54,7 @@
   let destroyed = false
   let turnId = 0
   let turnController: AbortController | null = null
+  let conversation: { role: 'user' | 'assistant'; content: string }[] = []
 
   const setPhase = (next: VoicePhase, nextMessage: string) => {
     phase = next
@@ -246,9 +246,9 @@
     installing = true
     message = 'Подготавливаю локальный голосовой модуль…'
     try {
-      f5State = await window.electronAPI.installF5?.() ?? { ready: false }
+      const prepared = await window.electronAPI.installF5?.() ?? { ready: false }
       await refreshVoices()
-      message = f5State.ready ? 'Личный голос готов. Добавьте образец, если хотите.' : f5State.error ?? 'Не удалось подготовить личный голос.'
+      message = f5State.ready ? 'Личный голос готов. Добавьте образец, если хотите.' : prepared.error ?? 'Не удалось подготовить личный голос.'
     } finally {
       installing = false
     }
@@ -258,9 +258,10 @@
     const result = await window.electronAPI.setF5Voice?.(nextVoiceId)
     if (result?.error) {
       message = result.error
-      return
+      return false
     }
     voiceId = result?.voiceId ?? nextVoiceId
+    return true
   }
 
   const uploadSample = async () => {
@@ -268,12 +269,20 @@
       message = 'Выберите образец и подтвердите согласие на его локальное использование.'
       return
     }
+    const file = sampleFile
     uploading = true
     try {
+      const audio = await file.arrayBuffer()
+      const name = file.name
+      const mimeType = file.type || {
+        wav: 'audio/wav', mp3: 'audio/mpeg', flac: 'audio/flac', ogg: 'audio/ogg'
+      }[name.split('.').at(-1)?.toLowerCase() ?? '']
+      const transcript = await window.electronAPI.transcribeLocalVoice(audio, undefined, mimeType).catch(() => null)
+      if (destroyed) return
       const result = await window.electronAPI.uploadF5Voice?.(
-        await sampleFile.arrayBuffer(),
-        sampleFile.name,
-        ''
+        audio,
+        name,
+        transcript?.text?.trim() ?? ''
       )
       if (result?.error || !result?.voice?.id) {
         message = result?.error ?? 'Не удалось сохранить образец голоса.'
@@ -282,9 +291,9 @@
       sampleFile = null
       clearSamplePreview()
       consent = false
-      await chooseVoice(result.voice.id)
+      const chosen = await chooseVoice(result.voice.id)
       await refreshVoices()
-      message = 'Личный голос сохранён и выбран для ответов.'
+      if (chosen) message = 'Личный голос сохранён и выбран для ответов.'
     } finally {
       uploading = false
     }
@@ -466,8 +475,10 @@
       if (!isCurrent()) return
       const text = transcript?.text?.trim()
       if (!text) throw new Error('Пустой ответ распознавания.')
-      const answer = await requestVoiceTurn(text, { signal: controller.signal })
+      const messages = [...conversation, { role: 'user' as const, content: text }]
+      const answer = await window.electronAPI.replyLocalVoice(messages)
       if (!isCurrent()) return
+      conversation = [...messages, { role: 'assistant' as const, content: answer.text }].slice(-8)
       await speak(answer.text, isCurrent)
       if (!isCurrent()) return
       setPhase('ready', 'Нажмите на круг, чтобы продолжить разговор.')
@@ -567,7 +578,7 @@
           {/if}
         </div>
 
-        {#if f5State.ready}
+        {#if f5State.available}
           <div class="mt-5 grid gap-3 sm:grid-cols-2">
             <button class="rounded-2xl border p-4 text-left {voiceId === null ? 'border-[#7fc3ff] bg-[#123974]' : 'border-[#5a97ed]/30 bg-[#071a42]'}" onclick={() => chooseVoice(null)}>
               <strong>Piper</strong>
@@ -589,7 +600,7 @@
             <p class="mt-1 text-sm text-white/60">Выберите чистую запись речи на 5–30 секунд.</p>
             <input bind:this={sampleInput} class="sr-only" type="file" accept="audio/wav,audio/mpeg,audio/flac,audio/ogg" onchange={selectSampleFile} />
             <div class="mt-4 flex flex-wrap items-center gap-3">
-              <button class="rounded-xl border border-[#5ba6ff] bg-[#174783] px-4 py-2 text-sm font-semibold" type="button" onclick={() => sampleInput?.click()}>
+              <button class="rounded-xl border border-[#5ba6ff] bg-[#174783] px-4 py-2 text-sm font-semibold disabled:opacity-50" type="button" onclick={() => sampleInput?.click()} disabled={uploading || sampleRecording}>
                 Выбрать аудиофайл
               </button>
               <button class="rounded-xl border border-[#8d70ff] bg-[#3b146a] px-4 py-2 text-sm font-semibold disabled:opacity-50" type="button" onclick={() => sampleRecording ? void stopSampleRecording() : void startSampleRecording()} disabled={uploading}>

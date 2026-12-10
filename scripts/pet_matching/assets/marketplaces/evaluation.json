@@ -1,0 +1,181 @@
+{
+  "date": "2026-12-09",
+  "synthetic": true,
+  "seed": 20261209,
+  "modelVersion": "pet-match-1.0",
+  "modelSha256": "e83eba2df2e4676f4b2dc1637ad969e77192016675267dbc8742a16be3a5c63d",
+  "inputSha256": {
+    "ozon-synthetic.csv": "cefd4f22ae8c75d1f0c2b8dba3c47f2268bcf8c7f70dae5715b743a7bf9bb4dd",
+    "wb-synthetic.csv": "5dd3a9880c626258d17e0e96e153bdc3b158cf6085806ed009f0f02533d0ce45",
+    "ground-truth.json": "bb8304bed82672016ae12852e3aece80cf5104b02ef4447c04f43a92c9329782"
+  },
+  "threshold": 0.84,
+  "reviewThreshold": 0.35,
+  "modelRefitted": false,
+  "catalogMatching": {
+    "leftProducts": 240,
+    "withCounterpart": 192,
+    "withoutCounterpart": 48,
+    "automaticMatches": 115,
+    "correctAutomatic": 115,
+    "wrongAutomatic": 0,
+    "automaticPrecision": 1.0,
+    "correctAutomaticRecall": 0.5989583333333334,
+    "automaticCoverage": 0.4791666666666667,
+    "review": 57,
+    "unmatched": 68,
+    "correctTop1Candidate": 159,
+    "candidateRecallAt1": 0.828125,
+    "correctWithinTop3": 166,
+    "candidateRecallAt3": 0.8645833333333334,
+    "correctAbsence": 42,
+    "falseAutomaticOnAbsent": 0,
+    "reviewOnAbsent": 6
+  },
+  "rightOffers": 256,
+  "slices": {
+    "complete": {
+      "leftProducts": 64,
+      "withCounterpart": 64,
+      "withoutCounterpart": 0,
+      "automaticMatches": 58,
+      "correctAutomatic": 58,
+      "wrongAutomatic": 0,
+      "automaticPrecision": 1.0,
+      "correctAutomaticRecall": 0.90625,
+      "automaticCoverage": 0.90625,
+      "review": 6,
+      "unmatched": 0,
+      "correctTop1Candidate": 64,
+      "candidateRecallAt1": 1.0,
+      "correctWithinTop3": 64,
+      "candidateRecallAt3": 1.0,
+      "correctAbsence": 0,
+      "falseAutomaticOnAbsent": 0,
+      "reviewOnAbsent": 0
+    },
+    "missing_attributes": {
+      "leftProducts": 64,
+      "withCounterpart": 64,
+      "withoutCounterpart": 0,
+      "automaticMatches": 0,
+      "correctAutomatic": 0,
+      "wrongAutomatic": 0,
+      "automaticPrecision": null,
+      "correctAutomaticRecall": 0.0,
+      "automaticCoverage": 0.0,
+      "review": 38,
+      "unmatched": 26,
+      "correctTop1Candidate": 31,
+      "candidateRecallAt1": 0.484375,
+      "correctWithinTop3": 38,
+      "candidateRecallAt3": 0.59375,
+      "correctAbsence": 0,
+      "falseAutomaticOnAbsent": 0,
+      "reviewOnAbsent": 0
+    },
+    "no_match": {
+      "leftProducts": 48,
+      "withCounterpart": 0,
+      "withoutCounterpart": 48,
+      "automaticMatches": 0,
+      "correctAutomatic": 0,
+      "wrongAutomatic": 0,
+      "automaticPrecision": null,
+      "correctAutomaticRecall": null,
+      "automaticCoverage": 0.0,
+      "review": 6,
+      "unmatched": 42,
+      "correctTop1Candidate": 0,
+      "candidateRecallAt1": null,
+      "correctWithinTop3": 0,
+      "candidateRecallAt3": null,
+      "correctAbsence": 42,
+      "falseAutomaticOnAbsent": 0,
+      "reviewOnAbsent": 6
+    },
+    "reworded": {
+      "leftProducts": 64,
+      "withCounterpart": 64,
+      "withoutCounterpart": 0,
+      "automaticMatches": 57,
+      "correctAutomatic": 57,
+      "wrongAutomatic": 0,
+      "automaticPrecision": 1.0,
+      "correctAutomaticRecall": 0.890625,
+      "automaticCoverage": 0.890625,
+      "review": 7,
+      "unmatched": 0,
+      "correctTop1Candidate": 64,
+      "candidateRecallAt1": 1.0,
+      "correctWithinTop3": 64,
+      "candidateRecallAt3": 1.0,
+      "correctAbsence": 0,
+      "falseAutomaticOnAbsent": 0,
+      "reviewOnAbsent": 0
+    }
+  },
+  "candidateRetrieval": {
+    "complete": {
+      "withCounterpart": 64,
+      "correctWithinTextTop15": 64,
+      "correctAfterGtinOverride": 64,
+      "rescuedByGtin": 0,
+      "missingBeforeConflictFiltering": 0
+    },
+    "missing_attributes": {
+      "withCounterpart": 64,
+      "correctWithinTextTop15": 26,
+      "correctAfterGtinOverride": 38,
+      "rescuedByGtin": 12,
+      "missingBeforeConflictFiltering": 26
+    },
+    "no_match": {
+      "withCounterpart": 0,
+      "correctWithinTextTop15": 0,
+      "correctAfterGtinOverride": 0,
+      "rescuedByGtin": 0,
+      "missingBeforeConflictFiltering": 0
+    },
+    "reworded": {
+      "withCounterpart": 64,
+      "correctWithinTextTop15": 64,
+      "correctAfterGtinOverride": 64,
+      "rescuedByGtin": 0,
+      "missingBeforeConflictFiltering": 0
+    }
+  },
+  "hardPairClassification": {
+    "pairs": 1280,
+    "positives": 208,
+    "negatives": 1072,
+    "precision": 0.5833333333333334,
+    "recall": 0.9423076923076923,
+    "f1": 0.7205882352941176,
+    "tp": 196,
+    "fp": 140,
+    "fn": 12,
+    "tn": 932
+  },
+  "caseCounts": {
+    "complete": 64,
+    "reworded": 64,
+    "missing_attributes": 64,
+    "no_match": 48
+  },
+  "importWarnings": {
+    "ozon": [],
+    "wb": []
+  },
+  "inferenceSeconds": 0.090114,
+  "definitions": {
+    "automaticPrecision": "Correct automatic / all automatic. Null if none.",
+    "correctAutomaticRecall": "Correct automatic / left offers with a counterpart. Wrong matches do not count.",
+    "automaticCoverage": "All automatic / all 240 left offers; not an accuracy metric.",
+    "candidateRecallAt1": "Correct first returned surviving candidate / left offers with a counterpart, irrespective of decision status.",
+    "candidateRecallAt3": "A valid counterpart among up to three returned surviving candidates / left offers with a counterpart. Includes retrieval, conflict filtering and ranking.",
+    "correctAbsence": "True no-match left offers assigned unmatched; not classifier TN.",
+    "hardPairClassification": "All cross-market same-family pairs, before candidate retrieval/conflict filtering/abstention. Not all Cartesian pairs."
+  },
+  "limitations": "Artificial marketplace-like data, not official exports or scraped cards. Brands, prices and barcodes are educational. No real-marketplace generalisation claim."
+}
