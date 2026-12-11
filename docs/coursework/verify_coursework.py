@@ -24,10 +24,12 @@ def rels(z):
 
 
 def main():
-    global TMP
+    global TMP, FINAL
     parser = argparse.ArgumentParser()
     parser.add_argument('--qa-dir', type=Path)
+    parser.add_argument('--input', type=Path)
     options = parser.parse_args()
+    if options.input: FINAL = options.input
     inventory_path = TMP / 'template-inventory.json'
     if options.qa_dir:
         TMP = options.qa_dir
@@ -80,7 +82,7 @@ def main():
             assert a.attrib == b.attrib, 'Section geometry changed'
         text = ''.join(tree.xpath('//w:t/text()',namespaces=NS))
         assert 'ПУЛЬС' not in text and 'на базе React' not in text
-        assert 'Разработка модели машинного обучения' in text
+        assert ('Разработка модели машинного обучения' in text or 'ОТЧЁТ ПО ЛАБОРАТОРНЫМ РАБОТАМ' in text)
     pdf = PdfReader(TMP / 'final.pdf')
     pages = []
     for i,p in enumerate(pdf.pages):

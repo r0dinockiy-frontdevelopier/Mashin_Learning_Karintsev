@@ -5,6 +5,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 DESCRIPTIONS = {
+    'docs/labs/README.md': 'Назначение и воспроизведение общего отчета четырех лабораторных работ.',
+    'docs/labs/report.md': 'Раздельные лабораторные по Open WebUI, RAG, голосу, фото и синхронизации губ.',
     'src/renderer/src/lib/roma/pet-results.ts': 'Группы решений с ручными статусами, поиск и ограничение таблицы двадцатью строками на странице.',
     'scripts/pet_matching/generate_marketplaces.py': 'Независимый генератор синтетических каталогов Ozon/WB и отдельного эталона; модель не загружается.',
     'scripts/pet_matching/evaluate_marketplaces.py': 'Оценка неизмененной модели на новых каталогах; метрики решений, пар и полноты кандидатов.',

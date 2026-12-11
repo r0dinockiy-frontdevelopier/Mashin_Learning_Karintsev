@@ -7,6 +7,7 @@ their original bytes, including template styles, numbering, footer and logo.
 import copy
 import hashlib
 import io
+import os
 import json
 import re
 import zipfile
@@ -24,7 +25,9 @@ from front_matter import add_assignment_form, add_normcontrol_form, SUPERVISOR_N
 
 ROOT = Path(__file__).resolve().parents[2]
 REF = ROOT / 'Курсовая работа Каринцев.docx'
-OUT = ROOT / 'Курсовая работа — сопоставление зоотоваров.docx'
+OUT = Path(os.environ.get('ROMA_REPORT_OUTPUT', str(ROOT / 'Курсовая работа — сопоставление зоотоваров.docx')))
+SOURCE = Path(os.environ.get('ROMA_REPORT_SOURCE', str(ROOT / 'docs/coursework/pet-product-matching.md')))
+LAB_MODE = os.environ.get('ROMA_REPORT_KIND') == 'labs'
 TMP = ROOT / '.roma-local/coursework'
 SOURCE_HASH = '1fcd72ab441827aa975b5e3ac6501a0237dde5ca34db52a9947d73277c61baea'
 TOPIC = 'Разработка модели машинного обучения для автоматического сопоставления идентичных зоотоваров на различных маркетплейсах'
@@ -219,7 +222,7 @@ def system_architecture():
 
 def expanded_content():
     base = ROOT / 'docs/coursework'
-    content = (base / 'pet-product-matching.md').read_text(encoding='utf-8')
+    content = SOURCE.read_text(encoding='utf-8')
     for _ in range(5):
         if '{{INCLUDE:' not in content: break
         content = re.sub(r'\{\{INCLUDE:([^}]+)\}\}',
@@ -250,7 +253,6 @@ def main():
         inventory = {n: {'size': len(z.read(n)), 'sha256': hashlib.sha256(z.read(n)).hexdigest()} for n in z.namelist()}
     (TMP / 'template-inventory.json').write_text(json.dumps({'referenceSha256': SOURCE_HASH, 'parts': inventory}, indent=2), encoding='utf-8')
     architecture()
-    system_architecture()
     document = Document(REF)
     paragraphs = document.paragraphs
     toc_properties = copy.deepcopy(paragraphs[29]._p.pPr)
@@ -274,6 +276,16 @@ def main():
     for r in list(topic_p._p.findall(qn('w:r'))): topic_p._p.remove(r)
     run = topic_p.add_run('на тему «' + TOPIC + '»')
     run_font(run)
+    if LAB_MODE:
+        for index, value in ((14, 'ОТЧЁТ ПО ЛАБОРАТОРНЫМ РАБОТАМ № 1–4'),
+                             (16, 'Развертывание Open WebUI, RAG, голос, распознавание объектов и синхронизация губ')):
+            p = paragraphs[index]
+            p.runs[0].text = value
+            for r in p.runs[1:]: r.text = ''
+        for p in paragraphs[21:27]:
+            p._p.getparent().remove(p._p)
+        for r in paragraphs[19].runs:
+            r.text = r.text.replace('Руководитель', 'Проверил')
     # Remove the old body only; keep sectPr and all template page furniture.
     body = document._element.body
     start = list(body).index(paragraphs[28]._p)
