@@ -342,7 +342,8 @@ def main():
             p.alignment = WD_ALIGN_PARAGRAPH.CENTER
             p.paragraph_format.keep_with_next = True
             p.paragraph_format.space_before = Pt(6)
-            asset = TMP / filename if filename == 'architecture.png' else ROOT / 'docs/coursework/assets' / filename
+            asset_dir = ROOT / ('docs/labs/assets' if LAB_MODE else 'docs/coursework/assets')
+            asset = TMP / filename if filename == 'architecture.png' else asset_dir / filename
             p.add_run().add_picture(str(asset),width=Cm(16.5))
             caption(document,title,figure=True)
         elif line.startswith('$$'):
