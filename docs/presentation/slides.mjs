@@ -39,7 +39,6 @@ export async function buildBody({ presentation, input }) {
   const layout = presentation.layouts.add('RomaAI body');
   layout.setParentLayoutId(master.id);
   const titleSlot = helpers.defineLayoutSlot(layout, { name: 'Title', type: 'title', index: 0, position: { left: 60, top: 54, width: 1160, height: 106 }, style: { fontFamily: FONT, fontSize: '29pt', color: C.ink, bold: true, insets: 0, autoFit: 'none', verticalAlignment: 'top' } });
-  text(master, 'Brand footer', 'RomaAI  /  Машинное обучение  /  КНИТУ', 60, 677, 1100, 23, 10, { color: C.muted });
   helpers.addSlideNumber(master, { position: { left: 1190, top: 675, width: 30, height: 24 }, style: { fontFamily: FONT, fontSize: '10pt', color: C.muted, alignment: 'right', insets: 0 } });
   const page = (headline) => { const s = presentation.slides.add({ width: 1280, height: 720, layoutId: layout.id }); s.background.fill = '#FFFFFF'; helpers.fillLayoutSlot(s, titleSlot, headline); return s; };
 
