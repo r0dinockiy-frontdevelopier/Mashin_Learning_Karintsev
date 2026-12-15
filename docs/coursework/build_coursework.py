@@ -1,6 +1,6 @@
 """Build the coursework by transplanting an authored body into the supplied DOCX.
 
-Use the Codex bundled document Python runtime. The original file is read-only.
+Requires Python with python-docx, Pillow and lxml. The original file is read-only.
 Word refresh/export is a separate step. All untouched package members retain
 their original bytes, including template styles, numbering, footer and logo.
 """

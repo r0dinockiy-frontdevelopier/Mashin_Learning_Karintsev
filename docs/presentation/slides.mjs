@@ -1,6 +1,5 @@
 // Editable source for the six-slide RomaAI coursework presentation.
-// Invoke the exported callbacks with an @oai/artifact-tool Presentation.
-// Layout/notes helpers are supplied by the Presentations skill runtime.
+// Layout and speaker-note helpers are passed to the exported builders.
 export const REPOSITORY = 'https://github.com/r0dinockiy-frontdevelopier/Mashin_Learning_Karintsev';
 const FONT = 'Arial';
 const C = { ink: '#12243A', muted: '#506174', blue: '#1C5FD4', pale: '#EEF4FC', line: '#CFDBEA', green: '#147859', amber: '#9B6500' };
