@@ -1,0 +1,13 @@
+services:
+  romaai:
+    image: romaai-products:local
+    pull_policy: never
+    init: true
+    ports:
+      - "127.0.0.1:${ROMAAI_PORT:-8095}:8080"
+    volumes:
+      - romaai-data:/data
+    restart: unless-stopped
+
+volumes:
+  romaai-data:

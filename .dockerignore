@@ -1,0 +1,16 @@
+**
+!package.json
+!package-lock.json
+!LICENSE
+!vite.web.config.mjs
+!web/
+!web/**
+!src/
+!src/**
+!scripts/
+!scripts/pet_web_server.py
+!scripts/pet_matching/
+!scripts/pet_matching/**
+!docker/
+!docker/requirements.txt
+**/__pycache__/
