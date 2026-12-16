@@ -19,6 +19,7 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK
 from docx.enum.text import WD_TAB_ALIGNMENT
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
+from docx.opc.constants import RELATIONSHIP_TYPE as RT
 from docx.shared import Cm, Pt, RGBColor
 from PIL import Image, ImageDraw, ImageFont
 from front_matter import add_assignment_form, add_normcontrol_form, SUPERVISOR_NAME, SUPERVISOR_POSITION
@@ -61,10 +62,49 @@ def format_body(p, indent=True, size=14):
 
 
 def add_body(d, value):
-    paragraph = format_body(d.add_paragraph(value))
+    paragraph = format_body(d.add_paragraph())
+    if re.fullmatch(r'https://\S+', value):
+        link = OxmlElement('w:hyperlink')
+        link.set(qn('r:id'), d.part.relate_to(value, RT.HYPERLINK, is_external=True))
+        run = OxmlElement('w:r')
+        properties = OxmlElement('w:rPr')
+        fonts = OxmlElement('w:rFonts'); fonts.set(qn('w:ascii'), 'Times New Roman'); fonts.set(qn('w:hAnsi'), 'Times New Roman')
+        size = OxmlElement('w:sz'); size.set(qn('w:val'), '28')
+        color = OxmlElement('w:color'); color.set(qn('w:val'), '0563C1')
+        underline = OxmlElement('w:u'); underline.set(qn('w:val'), 'single')
+        for element in (fonts, size, color, underline): properties.append(element)
+        run.append(properties)
+        text = OxmlElement('w:t'); text.text = value; run.append(text)
+        link.append(run); paragraph._p.append(link)
+    else:
+        run_font(paragraph.add_run(value))
     if value.rstrip().endswith(':'):
         paragraph.paragraph_format.keep_with_next = True
     return paragraph
+
+
+def add_qr_links(d):
+    table = d.add_table(rows=1, cols=2)
+    table.alignment = WD_TABLE_ALIGNMENT.CENTER
+    table.autofit = False
+    properties = table._tbl.tblPr
+    borders = OxmlElement('w:tblBorders')
+    for edge in ('top', 'left', 'bottom', 'right', 'insideH', 'insideV'):
+        border = OxmlElement('w:' + edge); border.set(qn('w:val'), 'nil'); borders.append(border)
+    properties.append(borders)
+    table.rows[0]._tr.get_or_add_trPr().append(OxmlElement('w:cantSplit'))
+    for cell, filename, title in zip(table.rows[0].cells, ('repository-qr.png', 'docker-qr.png'), ('Репозиторий проекта', 'Инструкция запуска в Docker')):
+        cell.width = Cm(8.25)
+        cell.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.TOP
+        p = format_body(cell.paragraphs[0], indent=False)
+        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p.paragraph_format.line_spacing = 1.0
+        p.paragraph_format.keep_with_next = True
+        p.add_run().add_picture(str(ROOT / 'docs/coursework/assets' / filename), width=Cm(5.5))
+        p = format_body(cell.add_paragraph(title), indent=False, size=12)
+        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p.paragraph_format.line_spacing = 1.0
+    return table
 
 
 def add_heading(d, value, level, number):
@@ -276,6 +316,12 @@ def main():
     for r in list(topic_p._p.findall(qn('w:r'))): topic_p._p.remove(r)
     run = topic_p.add_run('на тему «' + TOPIC + '»')
     run_font(run)
+    if not LAB_MODE:
+        for index, value in ((14, 'КУРСОВАЯ РАБОТА'),
+                             (15, 'по дисциплине «Машинное обучение»')):
+            p = paragraphs[index]
+            p.runs[0].text = value
+            for r in p.runs[1:]: r.text = ''
     if LAB_MODE:
         for index, value in ((14, 'ОТЧЁТ ПО ЛАБОРАТОРНЫМ РАБОТАМ № 1–4'),
                              (16, 'Развертывание Open WebUI, RAG, голос, распознавание объектов и синхронизация губ')):
@@ -326,6 +372,8 @@ def main():
             add_assignment_form(document, TOPIC)
         elif line == '{{NORMCONTROL_FORM}}':
             add_normcontrol_form(document)
+        elif line == '{{QR_LINKS}}':
+            add_qr_links(document)
         elif line.startswith('|'):
             table_lines=[]
             while i < len(lines) and lines[i].strip().startswith('|'):
