@@ -4,21 +4,15 @@ Compose-стенд поднимает backend-зависимости общег�
 
 ## Запуск
 
-Нужен Docker Desktop с Linux-контейнерами. Из корня репозитория выполните:
+Нужен Docker Desktop с Linux-контейнерами. Из корня репозитория выполните одну команду:
 
 ```powershell
-# Если остались старые контейнеры этого проекта с портами 11434/55432/8080,
-# остановите их один раз (данные томов не удаляются):
-# docker stop ollama openwebui-postgres
 docker compose up -d --build --wait
-docker compose exec ollama ollama pull qwen2.5:3b
-docker compose exec ollama ollama pull qwen3-embedding:4b
-$env:ROMAWEBUI_OLLAMA_PROBE_URL = 'http://127.0.0.1:11434'
-npm ci
-npm run dev
 ```
 
-После `npm run dev` открывается единое окно RomaAI со всеми вкладками. В Docker тот же интерфейс доступен на **http://localhost:8095**. Chat/Voice/Foto/Video используют same-origin маршруты `/api/chat`, `/api/transcribe`, `/api/vision` и `/api/video`; текст в Video автоматически озвучивается через `ROMAAI_TTS_URL`, а Voice отправляет нормализованный WAV в локальный Whisper. Если локальный сервис модели не запущен, вкладка показывает его фактическое состояние, а не зависает.
+Контейнер `ollama-models` автоматически загружает `qwen2.5:3b` и `qwen3-embedding:4b` в общий том Ollama. После завершения откройте **http://localhost:8095**. Для Docker-показа не нужны отдельные команды `ollama pull`, `npm ci` и запуск Electron.
+
+В Docker единый интерфейс доступен на **http://localhost:8095**. Команда `npm run dev` нужна только для отдельной проверки Electron-оболочки лабораторных работ. Chat/Voice/Foto/Video используют same-origin маршруты `/api/chat`, `/api/transcribe`, `/api/vision` и `/api/video`; текст в Video автоматически озвучивается через `ROMAAI_TTS_URL`, а Voice отправляет нормализованный WAV в локальный Whisper. Если локальный сервис модели не запущен, вкладка показывает его фактическое состояние, а не зависает.
 
 ### Сервисы Compose
 
@@ -27,6 +21,7 @@ npm run dev
 | `romaai` | единый интерфейс лабораторных и курсового модуля, API-прокси | 8095 |
 | `openwebui` | Open WebUI backend для Chat/RAG | 8080 |
 | `ollama` | локальные модели Qwen | 11434 |
+| `ollama-models` | одноразовая загрузка моделей Qwen | — |
 | `postgres` | PostgreSQL + pgvector для векторного индекса | 55432 |
 
 Именованные тома `ollama-data`, `romaai-postgres-data`, `openwebui-data` и `romaai-data` сохраняют модели, RAG и сессии.

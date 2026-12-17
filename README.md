@@ -24,25 +24,21 @@ Standalone-приложение курсовой работы: оно прини
 
 ```powershell
 docker compose up -d --build --wait
-Start-Process http://localhost:8095
 ```
+
+Это единственная обязательная команда: Compose сам соберёт `romaai`, запустит Open WebUI, PostgreSQL и Ollama, а служебный контейнер `ollama-models` автоматически загрузит модели Qwen при первом запуске. После завершения откройте в браузере [http://localhost:8095](http://localhost:8095).
 
 Подробный сценарий показа и перенос готового образа описаны в [docs/docker.md](docs/docker.md).
 
 ## Общий Docker-стенд: лабораторные и курсовая
 
-Из корня проекта запустите все сервисы:
+Из корня проекта запустите все сервисы одной командой:
 
 ```powershell
-# Если на компьютере остался старый стенд с такими портами, остановите его один раз:
-# docker stop ollama openwebui-postgres
 docker compose up -d --build --wait
-docker compose exec ollama ollama pull qwen2.5:3b
-docker compose exec ollama ollama pull qwen3-embedding:4b
-$env:ROMAWEBUI_OLLAMA_PROBE_URL = 'http://127.0.0.1:11434'
-npm ci
-npm run dev
 ```
+
+После запуска откройте [http://localhost:8095](http://localhost:8095). Отдельно выполнять `ollama pull`, `npm ci` или запускать Electron для демонстрации Docker-версии не требуется: модели загружаются контейнером `ollama-models`, а интерфейс открывается в браузере.
 
 Основной сценарий показа — единый интерфейс RomaAI на `http://localhost:8095`: в одной вкладке браузера доступны Chat, Voice, Foto, Video и «Зоотовары». Веб-вкладки используют same-origin API-прокси контейнера, поэтому навигация и формы не открывают отдельные окна. Для RAG скрипт подготовки использует `ROMAWEBUI_OLLAMA_PROBE_URL`: из Windows Ollama доступен через localhost, а внутри Open WebUI — по адресу `http://ollama:11434`.
 
@@ -51,6 +47,7 @@ npm run dev
 | `romaai` | единый браузерный интерфейс всех лабораторных и курсового сопоставления; API-прокси | 8095 |
 | `openwebui` | backend чата и RAG для лабораторных | 8080 |
 | `ollama` | Qwen 2.5 и Qwen3-эмбеддинги | 11434 |
+| `ollama-models` | одноразовая загрузка моделей Qwen при первом запуске | — |
 | `postgres` | PostgreSQL с расширением pgvector для RAG | 55432 |
 
 Voice, Foto и Video в браузере используют те же локальные сервисы Piper/F5-TTS, Whisper, YOLO и Wav2Lip через адреса `ROMAAI_TTS_URL`, `ROMAAI_VOICE_URL`, `ROMAAI_VISION_URL` и `ROMAAI_VIDEO_URL` (в Compose по умолчанию — `host.docker.internal`). Запись Voice сначала переводится в WAV в браузере и отправляется через `/api/transcribe`, поэтому Open WebUI не нужен `ffprobe` для WebM. На Windows эти сервисы запускает desktop-компаньон по запросу; их исходники и bootstrap-скрипты находятся в `scripts/`. Поэтому порт `8095` остаётся единым входом, а тяжёлые модели не дублируются в курсовом образе.

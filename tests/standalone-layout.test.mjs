@@ -56,6 +56,14 @@ test('browser media previews permit local object URLs under the web CSP', () => 
   assert.match(index, /media-src[^;]*\bblob:/)
 })
 
+test('Docker one-command startup provisions the Ollama models before Open WebUI', () => {
+  const compose = readFileSync(file('compose.yaml'), 'utf8')
+
+  assert.match(compose, /ollama-models:/)
+  assert.match(compose, /ollama pull qwen2\.5:3b && ollama pull qwen3-embedding:4b/)
+  assert.match(compose, /condition: service_completed_successfully/)
+})
+
 test('desktop and Docker package metadata stay separated', () => {
   const packageJson = JSON.parse(readFileSync(file('package.json'), 'utf8'))
   const dockerPackage = JSON.parse(readFileSync(file('docker/frontend-package.json'), 'utf8'))
