@@ -19,6 +19,7 @@ import uvicorn
 
 HOST = os.environ.get('ROMAWEBUI_SERVICE_HOST', '127.0.0.1')
 PORT = int(os.environ.get("ROMAWEBUI_SERVICE_PORT", "8092"))
+ALLOW_NON_LOOPBACK = os.environ.get('ROMAWEBUI_ALLOW_NON_LOOPBACK') == '1'
 MODEL_NAME = "yolo11n.pt"
 MODEL_DIR = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming")) / "open-webui" / "yolo-models"
 MODEL_PATH = MODEL_DIR / MODEL_NAME
@@ -117,6 +118,6 @@ async def detect(image: UploadFile = File(...)) -> JSONResponse:
 
 
 if __name__ == "__main__":
-    if HOST != "127.0.0.1":
+    if HOST != "127.0.0.1" and not ALLOW_NON_LOOPBACK:
         raise SystemExit("RomaWebUI Vision may bind only to 127.0.0.1")
     uvicorn.run(app, host=HOST, port=PORT, log_level="warning")

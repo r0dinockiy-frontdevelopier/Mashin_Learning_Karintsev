@@ -3,6 +3,11 @@ services:
     build: .
     image: romaai-products:local
     init: true
+    depends_on:
+      openwebui:
+        condition: service_healthy
+      vision:
+        condition: service_healthy
     ports:
       - "127.0.0.1:${ROMAAI_PORT:-8095}:8080"
     volumes:
@@ -10,10 +15,10 @@ services:
     environment:
       # Browser tabs proxy laboratory services through the same 8095 origin.
       # On Windows these endpoints are provided by the desktop companion.
-      ROMAAI_CHAT_URL: ${ROMAAI_CHAT_URL:-http://host.docker.internal:8080}
+      ROMAAI_CHAT_URL: ${ROMAAI_CHAT_URL:-http://openwebui:8080}
       ROMAAI_VOICE_URL: ${ROMAAI_VOICE_URL:-http://host.docker.internal:8093}
       ROMAAI_TTS_URL: ${ROMAAI_TTS_URL:-http://host.docker.internal:8091}
-      ROMAAI_VISION_URL: ${ROMAAI_VISION_URL:-http://host.docker.internal:8092}
+      ROMAAI_VISION_URL: ${ROMAAI_VISION_URL:-http://vision:8092}
       ROMAAI_VIDEO_URL: ${ROMAAI_VIDEO_URL:-http://host.docker.internal:8094}
     restart: unless-stopped
 
@@ -58,6 +63,21 @@ services:
     command: ["ollama pull qwen2.5:3b && ollama pull qwen3-embedding:4b"]
     restart: "no"
 
+  vision:
+    build:
+      context: .
+      dockerfile: docker/vision.Dockerfile
+    image: romaai-vision:local
+    volumes:
+      - yolo-models:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8092/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      start_period: 30s
+      retries: 10
+    restart: unless-stopped
+
   openwebui:
     image: ghcr.io/open-webui/open-webui:main
     depends_on:
@@ -98,3 +118,5 @@ volumes:
     name: ollama-data
   openwebui-data:
     name: openwebui-data
+  yolo-models:
+    name: yolo-models

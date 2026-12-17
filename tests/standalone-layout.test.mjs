@@ -62,6 +62,9 @@ test('Docker one-command startup provisions the Ollama models before Open WebUI'
   assert.match(compose, /ollama-models:/)
   assert.match(compose, /ollama pull qwen2\.5:3b && ollama pull qwen3-embedding:4b/)
   assert.match(compose, /condition: service_completed_successfully/)
+  assert.match(compose, /ROMAAI_CHAT_URL: \$\{ROMAAI_CHAT_URL:-http:\/\/openwebui:8080\}/)
+  assert.match(compose, /ROMAAI_VISION_URL: \$\{ROMAAI_VISION_URL:-http:\/\/vision:8092\}/)
+  assert.match(compose, /vision\.Dockerfile/)
 })
 
 test('desktop and Docker package metadata stay separated', () => {

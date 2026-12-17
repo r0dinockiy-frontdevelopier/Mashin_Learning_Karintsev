@@ -12,6 +12,7 @@ test('YOLO service exposes loopback health and multipart object detection', asyn
   assert.match(source, /yolo11n\.pt/)
   assert.match(source, /detections/)
   assert.match(source, /imageBase64/)
+  assert.match(source, /ROMAWEBUI_ALLOW_NON_LOOPBACK/)
 })
 
 test('YOLO service falls back to CPU after a CUDA inference failure', async () => {

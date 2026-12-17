@@ -32,6 +32,7 @@ docker compose up -d --build --wait
 | `openwebui` | Open WebUI backend для Chat/RAG | 8080 |
 | `ollama` | локальные модели Qwen | 11434 |
 | `ollama-models` | одноразовая загрузка моделей Qwen | — |
+| `vision` | изолированный YOLO11n-сервис для Foto | внутренний 8092 |
 | `postgres` | PostgreSQL + pgvector для векторного индекса | 55432 |
 
 Именованные тома `ollama-data`, `romaai-postgres-data`, `openwebui-data` и `romaai-data` сохраняют модели, RAG и сессии.
