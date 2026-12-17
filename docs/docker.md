@@ -7,17 +7,17 @@ Compose-стенд поднимает backend-зависимости общег�
 Нужен Docker Desktop с Linux-контейнерами. Из корня репозитория выполните одну команду:
 
 ```powershell
-docker compose up -d --build --wait
+docker compose up -d --build --remove-orphans --wait
 ```
 
-Контейнер `ollama-models` автоматически загружает `qwen2.5:3b` и `qwen3-embedding:4b` в общий том Ollama. После завершения откройте **http://localhost:8095**. Для Docker-показа не нужны отдельные команды `ollama pull`, `npm ci` и запуск Electron.
+Контейнер `ollama` сам запускает сервер и загружает `qwen2.5:3b` и `qwen3-embedding:4b` в общий том. После завершения откройте **http://localhost:8095**. Для Docker-показа не нужны отдельные команды `ollama pull`, `npm ci` и запуск Electron.
 
 ## Запуск без репозитория
 
 Если нужно показать проект на чужом компьютере, клонировать репозиторий не требуется. Нужен только Docker Desktop и PowerShell:
 
 ```powershell
-(Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/r0dinockiy-frontdevelopier/Mashin_Learning_Karintsev/main/docker/compose.registry.yaml).Content | docker compose -f - up -d --wait
+(Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/r0dinockiy-frontdevelopier/Mashin_Learning_Karintsev/main/docker/compose.registry.yaml).Content | docker compose -f - up -d --remove-orphans --wait
 ```
 
 Команда получает только Compose-конфигурацию и готовый образ `ghcr.io/r0dinockiy-frontdevelopier/mashin-learning-karintsev:main`; исходники проекта на компьютер не устанавливаются. После запуска откройте **http://localhost:8095**. При первом запуске Docker также загрузит модели Ollama, поэтому потребуется свободное место и время на скачивание.
@@ -31,7 +31,6 @@ docker compose up -d --build --wait
 | `romaai` | единый интерфейс лабораторных и курсового модуля, API-прокси | 8095 |
 | `openwebui` | Open WebUI backend для Chat/RAG | 8080 |
 | `ollama` | локальные модели Qwen | 11434 |
-| `ollama-models` | одноразовая загрузка моделей Qwen | — |
 | `vision` | изолированный YOLO11n-сервис для Foto | внутренний 8092 |
 | `postgres` | PostgreSQL + pgvector для векторного индекса | 55432 |
 

@@ -56,12 +56,14 @@ test('browser media previews permit local object URLs under the web CSP', () => 
   assert.match(index, /media-src[^;]*\bblob:/)
 })
 
-test('Docker one-command startup provisions the Ollama models before Open WebUI', () => {
+test('Docker one-command startup provisions the Ollama models in one container', () => {
   const compose = readFileSync(file('compose.yaml'), 'utf8')
 
-  assert.match(compose, /ollama-models:/)
-  assert.match(compose, /ollama pull qwen2\.5:3b && ollama pull qwen3-embedding:4b/)
-  assert.match(compose, /condition: service_completed_successfully/)
+  assert.match(compose, /ollama serve & server_pid=\$\$!;/)
+  assert.match(compose, /ollama pull qwen2\.5:3b;/)
+  assert.match(compose, /ollama pull qwen3-embedding:4b;/)
+  assert.doesNotMatch(compose, /ollama-models:/)
+  assert.match(compose, /condition: service_healthy/)
   assert.match(compose, /ROMAAI_CHAT_URL: \$\{ROMAAI_CHAT_URL:-http:\/\/openwebui:8080\}/)
   assert.match(compose, /ROMAAI_VISION_URL: \$\{ROMAAI_VISION_URL:-http:\/\/vision:8092\}/)
   assert.match(compose, /vision\.Dockerfile/)

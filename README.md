@@ -23,10 +23,10 @@ Standalone-приложение курсовой работы: оно прини
 Нужен Docker Desktop с Linux-контейнерами:
 
 ```powershell
-docker compose up -d --build --wait
+docker compose up -d --build --remove-orphans --wait
 ```
 
-Это единственная обязательная команда: Compose сам соберёт `romaai`, запустит Open WebUI, PostgreSQL и Ollama, а служебный контейнер `ollama-models` автоматически загрузит модели Qwen при первом запуске. После завершения откройте в браузере [http://localhost:8095](http://localhost:8095).
+Это единственная обязательная команда: Compose сам соберёт `romaai`, запустит Open WebUI, PostgreSQL и Ollama, а контейнер `ollama` автоматически загрузит модели Qwen при первом запуске. После завершения откройте в браузере [http://localhost:8095](http://localhost:8095).
 
 Подробный сценарий показа и перенос готового образа описаны в [docs/docker.md](docs/docker.md).
 
@@ -35,7 +35,7 @@ docker compose up -d --build --wait
 Не нужно клонировать проект или устанавливать Node.js/Python. При наличии только Docker Desktop выполните в PowerShell одну команду — она скачает Compose-конфигурацию и готовый образ RomaAI из GitHub:
 
 ```powershell
-(Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/r0dinockiy-frontdevelopier/Mashin_Learning_Karintsev/main/docker/compose.registry.yaml).Content | docker compose -f - up -d --wait
+(Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/r0dinockiy-frontdevelopier/Mashin_Learning_Karintsev/main/docker/compose.registry.yaml).Content | docker compose -f - up -d --remove-orphans --wait
 ```
 
 Затем откройте [http://localhost:8095](http://localhost:8095). Исходный код на компьютер при этом не загружается. Образ публикуется автоматически из ветки `main` через GitHub Actions.
@@ -45,10 +45,10 @@ docker compose up -d --build --wait
 Из корня проекта запустите все сервисы одной командой:
 
 ```powershell
-docker compose up -d --build --wait
+docker compose up -d --build --remove-orphans --wait
 ```
 
-После запуска откройте [http://localhost:8095](http://localhost:8095). Отдельно выполнять `ollama pull`, `npm ci` или запускать Electron для демонстрации Docker-версии не требуется: модели загружаются контейнером `ollama-models`, а интерфейс открывается в браузере.
+После запуска откройте [http://localhost:8095](http://localhost:8095). Отдельно выполнять `ollama pull`, `npm ci` или запускать Electron для Docker-версии не требуется: модели загружаются внутри контейнера `ollama`, а интерфейс открывается в браузере.
 
 Основной сценарий показа — единый интерфейс RomaAI на `http://localhost:8095`: в одной вкладке браузера доступны Chat, Voice, Foto, Video и «Зоотовары». Веб-вкладки используют same-origin API-прокси контейнера, поэтому навигация и формы не открывают отдельные окна. Для RAG скрипт подготовки использует `ROMAWEBUI_OLLAMA_PROBE_URL`: из Windows Ollama доступен через localhost, а внутри Open WebUI — по адресу `http://ollama:11434`.
 
@@ -57,13 +57,12 @@ docker compose up -d --build --wait
 | `romaai` | единый браузерный интерфейс всех лабораторных и курсового сопоставления; API-прокси | 8095 |
 | `openwebui` | backend чата и RAG для лабораторных | 8080 |
 | `ollama` | Qwen 2.5 и Qwen3-эмбеддинги | 11434 |
-| `ollama-models` | одноразовая загрузка моделей Qwen при первом запуске | — |
 | `vision` | изолированный YOLO11n-сервис для вкладки Foto | внутренний 8092 |
 | `postgres` | PostgreSQL с расширением pgvector для RAG | 55432 |
 
 Foto в Docker-профиле работает через отдельный контейнер `vision` с YOLO11n. Voice и Video используют локальные Piper/F5-TTS, Whisper и Wav2Lip по адресам `ROMAAI_TTS_URL`, `ROMAAI_VOICE_URL` и `ROMAAI_VIDEO_URL`; на Windows эти сервисы запускает desktop-компаньон по запросу. Поэтому порт `8095` остаётся единым входом, а тяжёлый YOLO-образ хранит модель в отдельном Docker-томе.
 
-Если Docker сообщает, что занят порт `11434`, `55432` или `8080`, сначала посмотрите владельца: `docker ps --format "table {{.Names}}\\t{{.Ports}}"`. Остановите только старый стенд этого проекта, затем повторите `docker compose up -d --build --wait`; том `ollama-data` сохраняет уже загруженные модели.
+Если Docker сообщает, что занят порт `11434`, `55432` или `8080`, сначала посмотрите владельца: `docker ps --format "table {{.Names}}\\t{{.Ports}}"`. Остановите только старый стенд этого проекта, затем повторите `docker compose up -d --build --remove-orphans --wait`; том `ollama-data` сохраняет уже загруженные модели.
 
 ## Desktop для лабораторных
 
