@@ -395,7 +395,8 @@ npm run dev
 | scripts/pet_matching/core.py | Нормализация, признаки, поиск и оценка пар |
 | scripts/pet_matching/worker.py | Обмен JSON с главным процессом |
 | scripts/pet_matching/assets/model.json | Словарь, IDF и обученные коэффициенты |
-| scripts/pet_matching/assets/marketplaces/ | Независимые входы, эталон и результаты |
+| `ozon-synthetic.csv`, `wb-synthetic.csv` в корне | Независимые входные каталоги Ozon и WB |
+| scripts/pet_matching/assets/marketplaces/ | Эталон, манифест и результаты оценки |
 | scripts/pet_web_server.py | HTTP API и запуск worker-процесса |
 | web/src/components/RomaProductsWorkspace.svelte | Импорт, проверка и экспорт в интерфейсе |
 | tests/test_pet_matching.py | Поведенческие проверки ядра |

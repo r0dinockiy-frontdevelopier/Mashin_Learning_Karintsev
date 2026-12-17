@@ -7,7 +7,9 @@ import random
 from pathlib import Path
 
 SEED = 20261209
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
 OUT = Path(__file__).parent / 'assets' / 'marketplaces'
+CATALOGS = PROJECT_ROOT
 BRANDS = ('ВетроЛап', 'FurVista', 'НосоДом', 'Tailyra', 'МурСфера', 'PawVerde', 'Лапория', 'Zooriko')
 LINES = (
     ('сухой корм', 'кошка', 'Норма', 'курица', 'g', 400),
@@ -138,12 +140,14 @@ def build_dataset(seed=SEED):
     return catalogs, truth
 
 
-def write_dataset(output=OUT):
+def write_dataset(output=OUT, catalogs_output=CATALOGS):
     output = Path(output)
+    catalogs_output = Path(catalogs_output)
     output.mkdir(parents=True, exist_ok=True)
+    catalogs_output.mkdir(parents=True, exist_ok=True)
     catalogs, truth = build_dataset()
     for market, rows in catalogs.items():
-        with (output / f'{market}-synthetic.csv').open('w', encoding='utf-8-sig', newline='') as stream:
+        with (catalogs_output / f'{market}-synthetic.csv').open('w', encoding='utf-8-sig', newline='') as stream:
             writer = csv.DictWriter(stream, fieldnames=FIELDS, delimiter=';')
             writer.writeheader()
             writer.writerows(rows)
@@ -153,7 +157,7 @@ def write_dataset(output=OUT):
                 'note': 'Artificial educational cards. Not scraped, not official Ozon/WB export schemas. Prices and GTINs are invented.',
                 'catalogs': {'ozon': 240, 'wb': 256}, 'sharedProducts': 192,
                 'ozonOnly': 48, 'wbOnly': 48, 'extraWbSellerOffers': 16,
-                'sha256': {name: hashlib.sha256((output / name).read_bytes()).hexdigest() for name in names}}
+                'sha256': {name: hashlib.sha256(((catalogs_output if name.endswith('.csv') else output) / name).read_bytes()).hexdigest() for name in names}}
     (output / 'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     return manifest
 

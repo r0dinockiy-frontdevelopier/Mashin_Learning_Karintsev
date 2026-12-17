@@ -8,7 +8,7 @@ COPY web ./web
 RUN npm run build:web
 
 FROM python:3.11-slim-bookworm
-ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 ROMAAI_DATA_DIR=/data OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 ROMAAI_DATA_DIR=/data ROMAAI_CATALOG_DIR=/project OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
 WORKDIR /app
 COPY docker/requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt && useradd --uid 10001 --create-home romaai && mkdir /data && chown romaai:romaai /data

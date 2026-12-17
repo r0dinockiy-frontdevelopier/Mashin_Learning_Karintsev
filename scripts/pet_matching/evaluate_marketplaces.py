@@ -9,7 +9,7 @@ from sklearn.neighbors import NearestNeighbors
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from pet_matching.core import ASSETS, load_catalog, load_model, match_catalogs, export_csv, vectorizer_from_model, score_features
-from pet_matching.generate_marketplaces import OUT
+from pet_matching.generate_marketplaces import CATALOGS, OUT
 from pet_matching.train import matrix, metrics
 
 
@@ -39,11 +39,12 @@ def catalog_metrics(rows, expected):
 def main():
     manifest = json.loads((OUT / 'manifest.json').read_text(encoding='utf-8'))
     for name, digest in manifest['sha256'].items():
-        assert hashlib.sha256((OUT / name).read_bytes()).hexdigest() == digest, f'Changed input: {name}'
+        source = CATALOGS if name.endswith('.csv') else OUT
+        assert hashlib.sha256((source / name).read_bytes()).hexdigest() == digest, f'Changed input: {name}'
     truth = json.loads((OUT / 'ground-truth.json').read_text(encoding='utf-8'))
     expected = {r['leftId']: set(r['expectedRightIds']) for r in truth['left']}
     cases = {r['leftId']: r['case'] for r in truth['left']}
-    catalogs = {k: load_catalog((OUT / f'{k}-synthetic.csv').read_bytes(), f'{k}-synthetic.csv') for k in ('ozon', 'wb')}
+    catalogs = {k: load_catalog((CATALOGS / f'{k}-synthetic.csv').read_bytes(), f'{k}-synthetic.csv') for k in ('ozon', 'wb')}
     left, right = catalogs['ozon']['products'], catalogs['wb']['products']
     model_path = ASSETS / 'model.json'
     model_hash = hashlib.sha256(model_path.read_bytes()).hexdigest()
@@ -77,7 +78,7 @@ def main():
     # including no-match near neighbours and duplicate seller offers.
     import csv
     def raw_rows(market):
-        with (OUT / f'{market}-synthetic.csv').open(encoding='utf-8-sig', newline='') as stream:
+        with (CATALOGS / f'{market}-synthetic.csv').open(encoding='utf-8-sig', newline='') as stream:
             return list(csv.DictReader(stream, delimiter=';'))
     raw_left, raw_right = raw_rows('ozon'), raw_rows('wb')
     offers = truth['offers']

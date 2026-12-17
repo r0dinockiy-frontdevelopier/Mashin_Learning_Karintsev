@@ -9,7 +9,7 @@ test('real worker imports and matches independent synthetic Ozon/WB catalogs', a
     python: process.env.PET_MATCH_PYTHON || path.join(process.env.APPDATA, 'open-webui', 'python', 'python.exe'),
     script: path.resolve('scripts/pet_matching/worker.py')
   })
-  const folder = 'scripts/pet_matching/assets/marketplaces'
+  const folder = '.'
   const catalogs = []
   for (const marketplace of ['ozon', 'wb']) {
     const filename = `${marketplace}-synthetic.csv`
@@ -19,7 +19,7 @@ test('real worker imports and matches independent synthetic Ozon/WB catalogs', a
   }
   assert.deepEqual(catalogs.map(p => p.length), [240, 256])
   const result = await client.run({ action: 'match', left: catalogs[0], right: catalogs[1] })
-  const evaluated = JSON.parse(await fs.readFile(path.join(folder, 'evaluation.json'), 'utf8'))
+  const evaluated = JSON.parse(await fs.readFile('scripts/pet_matching/assets/marketplaces/evaluation.json', 'utf8'))
   assert.equal(result.rows.length, 240)
   assert.deepEqual(result.summary, {
     match: evaluated.catalogMatching.automaticMatches,

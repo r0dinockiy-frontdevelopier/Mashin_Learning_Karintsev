@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parents[1]
+CATALOGS = Path(os.environ.get('ROMAAI_CATALOG_DIR', str(ROOT)))
 LIMIT = 24 * 1024 * 1024
 ACTIONS = {'status', 'demo', 'import', 'match', 'export'}
 
@@ -93,8 +94,7 @@ def make_server(host, port, static_dir, data_dir):
                 elif action in ACTIONS:
                     if action == 'demo':
                         import base64
-                        assets = ROOT / 'scripts/pet_matching/assets/marketplaces'
-                        value = {side: run_worker({'action': 'import', 'filename': name, 'data': base64.b64encode((assets / name).read_bytes()).decode()})
+                        value = {side: run_worker({'action': 'import', 'filename': name, 'data': base64.b64encode((CATALOGS / name).read_bytes()).decode()})
                                  for side, name in [('left', 'ozon-synthetic.csv'), ('right', 'wb-synthetic.csv')]}
                     else:
                         value = run_worker(request)

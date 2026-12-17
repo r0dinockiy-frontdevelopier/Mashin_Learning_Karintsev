@@ -16,6 +16,8 @@ Standalone-приложение курсовой работы: оно прини
 - сохранение сессии в Docker-томе;
 - учебный сценарий с синтетическими каталогами Ozon и Wildberries.
 
+Сами учебные каталоги находятся в корне проекта: [ozon-synthetic.csv](ozon-synthetic.csv) и [wb-synthetic.csv](wb-synthetic.csv). Служебные эталоны, манифест и результаты оценки хранятся в `scripts/pet_matching/assets/marketplaces/`.
+
 ## Быстрый запуск
 
 Нужен Docker Desktop с Linux-контейнерами:
