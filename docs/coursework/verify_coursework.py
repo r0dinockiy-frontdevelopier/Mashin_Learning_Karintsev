@@ -13,7 +13,7 @@ from pypdf import PdfReader
 
 ROOT = Path(__file__).resolve().parents[2]
 TMP = ROOT / '.roma-local/coursework'
-FINAL = ROOT / 'Курсовая работа — сопоставление зоотоваров.docx'
+FINAL = ROOT / 'docs/artifacts/Курсовая работа — сопоставление зоотоваров — итог.docx'
 NS = {'w':'http://schemas.openxmlformats.org/wordprocessingml/2006/main',
       'r':'http://schemas.openxmlformats.org/officeDocument/2006/relationships'}
 
@@ -76,7 +76,7 @@ def main():
     with zipfile.ZipFile(FINAL) as final:
         changed = [n for n, info in inventory['parts'].items() if hashlib.sha256(final.read(n)).hexdigest() != info['sha256']]
         assert set(changed) <= editable, changed
-        original = etree.fromstring(zipfile.ZipFile(ROOT / 'Курсовая работа Каринцев.docx').read('word/document.xml'))
+        original = etree.fromstring(zipfile.ZipFile(ROOT / 'docs/coursework/template/Курсовая работа Каринцев.docx').read('word/document.xml'))
         for part in ('pgSz','pgMar','titlePg','footerReference'):
             a,b = original.find('.//w:sectPr/w:'+part,NS), tree.find('.//w:sectPr/w:'+part,NS)
             assert a.attrib == b.attrib, 'Section geometry changed'
@@ -94,7 +94,7 @@ def main():
     for i in range(len(doc)):
         doc[i].render(scale=1.3).to_pil().save(render / f'page-{i+1}.png')
     print(json.dumps({'pages':len(pages),'changedParts':changed,'contents':pages[1]['text'],
-                      'referenceUnchanged':hashlib.sha256((ROOT/'Курсовая работа Каринцев.docx').read_bytes()).hexdigest()==inventory['referenceSha256'],
+                      'referenceUnchanged':hashlib.sha256((ROOT/'docs/coursework/template/Курсовая работа Каринцев.docx').read_bytes()).hexdigest()==inventory['referenceSha256'],
                       'pageDensity':[(p['page'],p['characters']) for p in pages]},ensure_ascii=False,indent=2))
 
 

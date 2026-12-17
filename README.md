@@ -2,7 +2,7 @@
 
 Standalone-приложение курсовой работы: оно принимает два каталога товаров, находит вероятные соответствия, показывает причины решения и оставляет неоднозначные пары человеку.
 
-В репозитории также сохранена desktop-часть RomaAI для проверки лабораторных работ. Границы исходной платформы, лабораторных дополнений и курсового модуля описаны в [карте проекта](docs/PROJECT_MAP.md).
+В репозитории также сохранена desktop-часть RomaAI для проверки лабораторных работ. Границы исходной платформы, лабораторных дополнений и курсового модуля описаны в разделе [«Карта проекта»](#карта-проекта).
 
 ![Рабочее пространство RomaAI](docs/assets/products-workspace.png)
 
@@ -43,6 +43,48 @@ docs/coursework/             исходники и материалы курсо
 docs/labs/                   общий отчёт по лабораторным работам
 docs/presentation/           презентация и демонстрационные материалы
 ```
+
+## Карта проекта
+
+В репозитории есть две связанные части: desktop-приложение для лабораторных работ и отдельный Docker-модуль курсовой работы. Desktop-код сохранён специально для проверки лабораторных № 1–4; Docker запускает курсовой модуль и дополнительно содержит полный исходный проект в `/project`.
+
+### База desktop-приложения Open WebUI
+
+Эти файлы относятся к исходной платформе и не являются предметной моделью курсовой:
+
+| Пути | Назначение |
+| --- | --- |
+| `src/main/index.ts`, `src/main/utils/` | главный процесс и системные утилиты |
+| `src/preload/` | безопасный мост между главным процессом и renderer |
+| `src/renderer/src/lib/components/Main/`, `src/renderer/src/lib/i18n/` | базовые экраны и переводы |
+| `electron.vite.config.ts`, `electron-builder.yml`, `src/renderer/index.html` | сборка и запуск desktop-приложения |
+| `package.json`, `package-lock.json` | зависимости и команды Electron/Svelte |
+
+### Собственные дополнения лабораторных № 1–4
+
+| Пути | Сценарий |
+| --- | --- |
+| `src/renderer/src/lib/components/RomaShell.svelte` | оболочка RomaAI и навигация |
+| `src/renderer/src/lib/components/RomaVoiceWorkspace.svelte`, `src/main/roma-voice.ts` | Voice и локальное озвучивание |
+| `src/renderer/src/lib/components/RomaFotoWorkspace.svelte`, `src/renderer/src/Vision.svelte`, `src/preload/vision-preload.ts` | Foto и YOLO |
+| `src/renderer/src/lib/components/RomaVideoWorkspace.svelte`, `scripts/wav2lip-*` | Video и липсинг |
+| `scripts/piper-*`, `scripts/f5-tts-*`, `scripts/yolo-*`, `scripts/provision-rag.mjs`, `knowledge/` | локальные модели и RAG |
+| `docs/labs/`, `tests/roma-*`, `tests/voice*`, `tests/vision*` | отчёт, скриншоты и проверки лабораторных |
+
+### Курсовой модуль сопоставления зоотоваров
+
+| Пути | Назначение |
+| --- | --- |
+| `scripts/pet_matching/` | нормализация, признаки, обучение и сохранённая модель `pet-match-1.0` |
+| `scripts/pet_web_server.py` | локальный HTTP API контейнерной версии |
+| `src/main/pet-matching.ts`, `src/shared/pet-matching.ts` | подключение модуля в desktop-режиме |
+| `src/renderer/src/lib/components/RomaProductsWorkspace.svelte` | вкладка «Зоотовары» desktop-приложения |
+| `web/` | самостоятельный браузерный интерфейс Docker-модуля |
+| `Dockerfile`, `compose.yaml`, `docker/` | сборка и запуск демонстрационного контейнера |
+| `docs/coursework/`, `docs/presentation/` | текст курсовой, приложение со ссылками и презентация |
+| `tests/test_pet_matching.py`, `tests/test_pet_web.py`, `tests/test_marketplace_data.py` | проверки ядра, API и учебных данных |
+
+Для лабораторных запускайте desktop-сценарий из [отчёта лабораторных](docs/labs/README.md). Для курсовой используйте `docker compose up -d --build --wait` и откройте `http://localhost:8095`. Синтетические каталоги Ozon/Wildberries — учебный пример, официальные выгрузки в репозитории не хранятся.
 
 ## Модель
 

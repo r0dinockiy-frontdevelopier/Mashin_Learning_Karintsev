@@ -8,12 +8,9 @@ files:
   - '!src/*'
   - '!electron.vite.config.{js,ts,mjs,cjs}'
   - '!svelte.config.mjs'
-  - '!{.eslintcache,eslint.config.mjs,.prettierignore,.prettierrc.yaml,dev-app-update.yml,README.md}'
-  - '!{.env,.env.*,.npmrc,pnpm-lock.yaml}'
+  - '!{.eslintcache,eslint.config.mjs,.prettierignore,.prettierrc.yaml,README.md}'
+  - '!{.env,.env.*,pnpm-lock.yaml}'
   - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json}'
-extraResources:
-  - from: CHANGELOG.md
-    to: CHANGELOG.md
 asarUnpack:
   - resources/**
   - scripts/**
@@ -86,5 +83,5 @@ flatpak:
 npmRebuild: true
 publish:
   provider: github
-  owner: open-webui
-  repo: desktop
+  owner: r0dinockiy-frontdevelopier
+  repo: Mashin_Learning_Karintsev
