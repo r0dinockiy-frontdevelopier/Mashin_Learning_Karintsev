@@ -4,6 +4,11 @@ import os
 import subprocess
 import sys
 import threading
+import base64
+import mimetypes
+import urllib.error
+import urllib.request
+import uuid
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
@@ -12,6 +17,81 @@ ROOT = Path(__file__).resolve().parents[1]
 CATALOGS = Path(os.environ.get('ROMAAI_CATALOG_DIR', str(ROOT)))
 LIMIT = 24 * 1024 * 1024
 ACTIONS = {'status', 'demo', 'import', 'match', 'export'}
+CHAT_BASE_URL = os.environ.get('ROMAAI_CHAT_URL', 'http://host.docker.internal:8080').rstrip('/')
+VISION_BASE_URL = os.environ.get('ROMAAI_VISION_URL', 'http://host.docker.internal:8092').rstrip('/')
+VIDEO_BASE_URL = os.environ.get('ROMAAI_VIDEO_URL', 'http://host.docker.internal:8094').rstrip('/')
+VOICE_BASE_URL = os.environ.get('ROMAAI_VOICE_URL', 'http://host.docker.internal:8093').rstrip('/')
+PROXY_TIMEOUT = int(os.environ.get('ROMAAI_PROXY_TIMEOUT', '45'))
+chat_token = None
+
+
+def proxy_json(url, payload):
+    raw = json.dumps(payload, ensure_ascii=False).encode('utf-8')
+    request = urllib.request.Request(url, data=raw, headers={'Content-Type': 'application/json'}, method='POST')
+    with urllib.request.urlopen(request, timeout=PROXY_TIMEOUT) as response:
+        return json.loads(response.read().decode('utf-8'))
+
+
+def proxy_chat(payload):
+    global chat_token
+    if not chat_token:
+        session = proxy_json(f'{CHAT_BASE_URL}/api/v1/auths/signin', {'email': 'admin@localhost', 'password': 'admin'})
+        chat_token = session.get('token') if isinstance(session, dict) else None
+    raw = json.dumps(payload, ensure_ascii=False).encode('utf-8')
+    headers = {'Content-Type': 'application/json'}
+    if chat_token:
+        headers['Authorization'] = f'Bearer {chat_token}'
+    request = urllib.request.Request(f'{CHAT_BASE_URL}/api/chat/completions', data=raw, headers=headers, method='POST')
+    try:
+        with urllib.request.urlopen(request, timeout=PROXY_TIMEOUT) as response:
+            return json.loads(response.read().decode('utf-8'))
+    except urllib.error.HTTPError as error:
+        if error.code == 401:
+            chat_token = None
+        raise
+
+
+def multipart(parts):
+    boundary = f'----RomaAI{uuid.uuid4().hex}'
+    chunks = []
+    for name, value, content_type, filename in parts:
+        chunks.append(f'--{boundary}\r\n'.encode())
+        disposition = f'Content-Disposition: form-data; name="{name}"'
+        if filename:
+            disposition += f'; filename="{filename}"'
+        chunks.append((disposition + '\r\n').encode())
+        if content_type:
+            chunks.append(f'Content-Type: {content_type}\r\n'.encode())
+        chunks.append(b'\r\n')
+        chunks.append(value if isinstance(value, bytes) else str(value).encode())
+        chunks.append(b'\r\n')
+    chunks.append(f'--{boundary}--\r\n'.encode())
+    return boundary, b''.join(chunks)
+
+
+def proxy_multipart(url, parts, accept_json=True):
+    boundary, body = multipart(parts)
+    request = urllib.request.Request(
+        url,
+        data=body,
+        headers={'Content-Type': f'multipart/form-data; boundary={boundary}'},
+        method='POST',
+    )
+    with urllib.request.urlopen(request, timeout=PROXY_TIMEOUT) as response:
+        raw = response.read()
+        if accept_json:
+            return json.loads(raw.decode('utf-8'))
+        return {'videoBase64': base64.b64encode(raw).decode('ascii'), 'mimeType': response.headers.get_content_type()}
+
+
+def proxy_error(error):
+    if isinstance(error, urllib.error.HTTPError):
+        try:
+            detail = json.loads(error.read().decode('utf-8')).get('detail')
+        except Exception:
+            detail = None
+        return detail or f'Локальный сервис вернул HTTP {error.code}.'
+    return 'Локальный сервис недоступен. Запустите desktop-модули RomaAI или задайте URL в compose.'
 
 
 def run_worker(request):
@@ -59,7 +139,7 @@ def make_server(host, port, static_dir, data_dir):
                 super().do_GET()
 
         def do_POST(self):
-            if self.path != '/api/pet':
+            if self.path not in {'/api/pet', '/api/chat', '/api/vision', '/api/video'}:
                 self.json_response({'error': 'Маршрут не найден.'}, 404)
                 return
             origin = self.headers.get('Origin')
@@ -78,8 +158,57 @@ def make_server(host, port, static_dir, data_dir):
                 request = json.loads(self.rfile.read(length))
                 if not isinstance(request, dict):
                     raise ValueError('Ожидается объект JSON.')
+                if self.path == '/api/chat':
+                    model_request = {
+                        'model': request.get('model', 'Qwen'),
+                        'messages': request.get('messages', []),
+                        'stream': False,
+                    }
+                    try:
+                        upstream = proxy_chat(model_request)
+                        answer = upstream.get('choices', [{}])[0].get('message', {}).get('content', '')
+                        if not answer:
+                            raise ValueError('Модель не вернула текст ответа.')
+                        value = {'answer': answer}
+                    except Exception as error:
+                        self.json_response({'error': proxy_error(error)}, 503)
+                        return
+                elif self.path == '/api/vision':
+                    payload = base64.b64decode(request.get('dataBase64', ''), validate=True)
+                    filename = request.get('filename') or 'image.jpg'
+                    mime_type = request.get('mimeType') or mimetypes.guess_type(filename)[0] or 'image/jpeg'
+                    try:
+                        value = proxy_multipart(
+                            f'{VISION_BASE_URL}/detect',
+                            [('image', payload, mime_type, filename)],
+                        )
+                    except Exception as error:
+                        self.json_response({'error': proxy_error(error)}, 503)
+                        return
+                elif self.path == '/api/video':
+                    image = base64.b64decode(request.get('imageBase64', ''), validate=True)
+                    audio = base64.b64decode(request.get('audioBase64', ''), validate=True)
+                    filename = request.get('filename') or 'portrait.jpg'
+                    try:
+                        value = proxy_multipart(
+                            f'{VIDEO_BASE_URL}/generate',
+                            [
+                                ('image', image, request.get('mimeType') or 'image/jpeg', filename),
+                                ('audio', audio, 'audio/wav', 'speech.wav'),
+                                ('text', request.get('text', ''), None, None),
+                            ],
+                            accept_json=False,
+                        )
+                    except Exception as error:
+                        self.json_response({'error': proxy_error(error)}, 503)
+                        return
+                elif self.path != '/api/pet':
+                    self.json_response({'error': 'Маршрут не найден.'}, 404)
+                    return
                 action = request.get('action')
-                if action == 'session:get':
+                if self.path != '/api/pet':
+                    pass
+                elif action == 'session:get':
                     with lock:
                         value = json.loads(session_file.read_text(encoding='utf-8')) if session_file.exists() else None
                 elif action == 'session:set':

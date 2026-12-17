@@ -22,6 +22,23 @@ test('standalone web app keeps the course workspace outside the Open WebUI tree'
   assert.doesNotMatch(readFileSync(results, 'utf8'), /\.\.\/\.\.\/\.\.\/\.\.\/shared/)
 })
 
+test('standalone web app exposes one RomaAI shell for all laboratory and course workspaces', () => {
+  const app = readFileSync(file('web/src/App.svelte'), 'utf8')
+  for (const label of ['Chat', 'Voice', 'Foto', 'Video', 'Зоотовары']) {
+    assert.match(app, new RegExp(label), `unified web shell must expose ${label}`)
+  }
+  assert.match(app, /activeWorkspace/, 'workspace navigation must have a single active state')
+  assert.match(app, /RomaProductsWorkspace/, 'course workspace must be mounted inside the same shell')
+})
+
+test('browser shell mounts working laboratory workspaces instead of a Docker-only placeholder', () => {
+  const app = readFileSync(file('web/src/App.svelte'), 'utf8')
+  assert.match(app, /WebVoiceWorkspace|from '\.\/components\/WebVoiceWorkspace/, 'browser Voice workspace must be mounted')
+  assert.match(app, /WebFotoWorkspace|from '\.\/components\/WebFotoWorkspace/, 'browser Foto workspace must be mounted')
+  assert.match(app, /WebVideoWorkspace|from '\.\/components\/WebVideoWorkspace/, 'browser Video workspace must be mounted')
+  assert.doesNotMatch(app, /Полный локальный запуск мультимедийного сервиса выполняется desktop-оболочкой/, 'web tabs must not be placeholders')
+})
+
 test('desktop and Docker package metadata stay separated', () => {
   const packageJson = JSON.parse(readFileSync(file('package.json'), 'utf8'))
   const dockerPackage = JSON.parse(readFileSync(file('docker/frontend-package.json'), 'utf8'))

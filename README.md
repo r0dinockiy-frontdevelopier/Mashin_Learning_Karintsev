@@ -44,16 +44,16 @@ npm ci
 npm run dev
 ```
 
-Основной сценарий показа — единое окно RomaAI после `npm run dev`: в одном интерфейсе доступны Chat, Voice, Foto, Video и «Зоотовары». Адрес `http://localhost:8095` оставлен как отдельный браузерный preview курсового модуля и для проверки API. Для RAG скрипт подготовки использует `ROMAWEBUI_OLLAMA_PROBE_URL`: из Windows Ollama доступен через localhost, а внутри Open WebUI — по адресу `http://ollama:11434`.
+Основной сценарий показа — единый интерфейс RomaAI на `http://localhost:8095`: в одной вкладке браузера доступны Chat, Voice, Foto, Video и «Зоотовары». Веб-вкладки используют same-origin API-прокси контейнера, поэтому навигация и формы не открывают отдельные окна. Для RAG скрипт подготовки использует `ROMAWEBUI_OLLAMA_PROBE_URL`: из Windows Ollama доступен через localhost, а внутри Open WebUI — по адресу `http://ollama:11434`.
 
 | Сервис | Назначение | Порт на компьютере |
 | --- | --- | ---: |
-| `romaai` | браузерный preview и API курсового сопоставления; вкладка также встроена в RomaAI | 8095 |
+| `romaai` | единый браузерный интерфейс всех лабораторных и курсового сопоставления; API-прокси | 8095 |
 | `openwebui` | backend чата и RAG для лабораторных | 8080 |
 | `ollama` | Qwen 2.5 и Qwen3-эмбеддинги | 11434 |
 | `postgres` | PostgreSQL с расширением pgvector для RAG | 55432 |
 
-Voice, Foto и Video используют локальные Windows-сервисы Piper, YOLO и Wav2Lip, которые единое окно Electron запускает по запросу; их исходники и bootstrap-скрипты находятся в `scripts/`. Docker Compose обеспечивает для этого же окна общий backend, Ollama и векторную базу.
+Voice, Foto и Video в браузере используют те же локальные сервисы Piper/F5-TTS, YOLO и Wav2Lip через адреса `ROMAAI_VOICE_URL`, `ROMAAI_VISION_URL` и `ROMAAI_VIDEO_URL` (в Compose по умолчанию — `host.docker.internal`). На Windows эти сервисы запускает desktop-компаньон по запросу; их исходники и bootstrap-скрипты находятся в `scripts/`. Поэтому порт `8095` остаётся единым входом, а тяжёлые модели не дублируются в курсовом образе.
 
 Если Docker сообщает, что занят порт `11434`, `55432` или `8080`, сначала посмотрите владельца: `docker ps --format "table {{.Names}}\\t{{.Ports}}"`. Остановите только старый стенд этого проекта, затем повторите `docker compose up -d --build --wait`; том `ollama-data` сохраняет уже загруженные модели.
 

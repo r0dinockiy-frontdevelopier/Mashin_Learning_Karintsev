@@ -1,6 +1,6 @@
 # Запуск общего стенда RomaAI в Docker
 
-Compose-стенд поднимает backend-зависимости общего приложения: Open WebUI для Chat/RAG, Ollama, PostgreSQL с pgvector и API курсового модуля. Основной интерфейс — одно окно desktop RomaAI на Windows, где боковая навигация переключает Chat, Voice, Foto, Video и «Зоотовары».
+Compose-стенд поднимает backend-зависимости общего приложения: Open WebUI для Chat/RAG, Ollama, PostgreSQL с pgvector и единый API/UI RomaAI. На `http://localhost:8095` боковая навигация переключает Chat, Voice, Foto, Video и «Зоотовары» в одном браузерном интерфейсе.
 
 ## Запуск
 
@@ -18,13 +18,13 @@ npm ci
 npm run dev
 ```
 
-После `npm run dev` открывается единое окно RomaAI со всеми вкладками. **http://localhost:8095** — только браузерный preview курсового модуля и запасная проверка API; backend лабораторного Chat/RAG находится на **http://localhost:8080**.
+После `npm run dev` открывается единое окно RomaAI со всеми вкладками. В Docker тот же интерфейс доступен на **http://localhost:8095**. Chat/Voice/Foto/Video используют same-origin маршруты `/api/chat`, `/api/vision` и `/api/video`; если локальный сервис модели не запущен, вкладка показывает его фактическое состояние, а не зависает.
 
 ### Сервисы Compose
 
 | Сервис | Назначение | Порт |
 | --- | --- | ---: |
-| `romaai` | курсовой модуль сопоставления каталогов | 8095 |
+| `romaai` | единый интерфейс лабораторных и курсового модуля, API-прокси | 8095 |
 | `openwebui` | Open WebUI backend для Chat/RAG | 8080 |
 | `ollama` | локальные модели Qwen | 11434 |
 | `postgres` | PostgreSQL + pgvector для векторного индекса | 55432 |
