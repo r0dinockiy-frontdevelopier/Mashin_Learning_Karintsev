@@ -98,10 +98,15 @@ const updateEmbedding = (token, settings) => api(token, `${EMBEDDING_ENDPOINT}/u
 })
 
 async function checkQwenEmbedding(settings) {
-  const url = new URL(settings.ollama_config?.url || 'http://127.0.0.1:11434')
-  if (url.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) ||
-      url.username || url.password) fail('для переноса индекса нужен локальный Ollama')
-  const response = await fetch(new URL('/api/embed', url), {
+  const configuredUrl = new URL(settings.ollama_config?.url || 'http://127.0.0.1:11434')
+  const probeUrl = new URL(process.env.ROMAWEBUI_OLLAMA_PROBE_URL || configuredUrl)
+  const allowedHosts = ['127.0.0.1', 'localhost', '[::1]', 'ollama']
+  if (configuredUrl.protocol !== 'http:' || !allowedHosts.includes(configuredUrl.hostname) ||
+      configuredUrl.username || configuredUrl.password || probeUrl.protocol !== 'http:' ||
+      !['127.0.0.1', 'localhost', '[::1]'].includes(probeUrl.hostname)) {
+    fail('для переноса индекса нужен локальный Ollama или контейнер compose с пробным адресом')
+  }
+  const response = await fetch(new URL('/api/embed', probeUrl), {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ model: QWEN_EMBEDDING_MODEL, input: 'КНИТУ', keep_alive: 0 }),
@@ -110,7 +115,7 @@ async function checkQwenEmbedding(settings) {
   })
   const result = response.ok ? await response.json() : null
   if (result?.embeddings?.[0]?.length !== 2560) fail('Ollama не вернула эмбеддинг Qwen3 размером 2560')
-  return url.origin
+  return configuredUrl.origin
 }
 
 async function getOrCreateKnowledge(token, listed, name) {

@@ -9,5 +9,73 @@ services:
       - romaai-data:/data
     restart: unless-stopped
 
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: openwebui
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-openwebui}
+      POSTGRES_DB: openwebui
+    ports:
+      - "127.0.0.1:${ROMAWEBUI_PGVECTOR_PORT:-55432}:5432"
+    volumes:
+      - romaai-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U openwebui -d openwebui"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  ollama:
+    image: ollama/ollama:latest
+    ports:
+      - "127.0.0.1:${OLLAMA_PORT:-11434}:11434"
+    volumes:
+      - ollama-data:/root/.ollama
+    healthcheck:
+      test: ["CMD-SHELL", "ollama list >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  openwebui:
+    image: ghcr.io/open-webui/open-webui:main
+    depends_on:
+      postgres:
+        condition: service_healthy
+      ollama:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${WEBUI_PORT:-8080}:8080"
+    environment:
+      WEBUI_AUTH: "false"
+      ENABLE_SIGNUP: "false"
+      OLLAMA_BASE_URL: http://ollama:11434
+      DATABASE_URL: postgresql://openwebui:${POSTGRES_PASSWORD:-openwebui}@postgres:5432/openwebui
+      VECTOR_DB: pgvector
+      PGVECTOR_DB_URL: postgresql://openwebui:${POSTGRES_PASSWORD:-openwebui}@postgres:5432/openwebui
+      PGVECTOR_INITIALIZE_MAX_VECTOR_LENGTH: "2560"
+      PGVECTOR_USE_HALFVEC: "true"
+      RAG_EMBEDDING_ENGINE: ollama
+      RAG_EMBEDDING_MODEL: qwen3-embedding:4b
+      WHISPER_MODEL: base
+      WHISPER_LANGUAGE: ru
+    volumes:
+      - openwebui-data:/app/backend/data
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=5)\" >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
 volumes:
   romaai-data:
+    name: romaai-data
+  romaai-postgres-data:
+    name: romaai-postgres-data
+  ollama-data:
+    name: ollama-data
+  openwebui-data:
+    name: openwebui-data

@@ -29,9 +29,37 @@ Start-Process http://localhost:8095
 
 Подробный сценарий показа и перенос готового образа описаны в [docs/docker.md](docs/docker.md).
 
+## Общий Docker-стенд: лабораторные и курсовая
+
+Из корня проекта запустите все сервисы:
+
+```powershell
+# Если на компьютере остался старый стенд с такими портами, остановите его один раз:
+# docker stop ollama openwebui-postgres
+docker compose up -d --build --wait
+docker compose exec ollama ollama pull qwen2.5:3b
+docker compose exec ollama ollama pull qwen3-embedding:4b
+$env:ROMAWEBUI_OLLAMA_PROBE_URL = 'http://127.0.0.1:11434'
+npm ci
+npm run dev
+```
+
+Курсовой web-интерфейс «Зоотовары» доступен на `http://localhost:8095`, а desktop RomaAI открывает лабораторные вкладки Chat, Voice, Foto и Video. Для RAG скрипт подготовки использует `ROMAWEBUI_OLLAMA_PROBE_URL`: из Windows Ollama доступен через localhost, а внутри Open WebUI — по адресу `http://ollama:11434`.
+
+| Сервис | Назначение | Порт на компьютере |
+| --- | --- | ---: |
+| `romaai` | web-интерфейс и API курсового сопоставления | 8095 |
+| `openwebui` | backend чата и RAG для лабораторных | 8080 |
+| `ollama` | Qwen 2.5 и Qwen3-эмбеддинги | 11434 |
+| `postgres` | PostgreSQL с расширением pgvector для RAG | 55432 |
+
+Voice, Foto и Video используют локальные Windows-сервисы Piper, YOLO и Wav2Lip, которые Electron запускает по запросу; их исходники и bootstrap-скрипты находятся в `scripts/`. Docker Compose обеспечивает для них общий backend, Ollama и векторную базу.
+
+Если Docker сообщает, что занят порт `11434`, `55432` или `8080`, сначала посмотрите владельца: `docker ps --format "table {{.Names}}\\t{{.Ports}}"`. Остановите только старый стенд этого проекта, затем повторите `docker compose up -d --build --wait`; том `ollama-data` сохраняет уже загруженные модели.
+
 ## Desktop для лабораторных
 
-Для лабораторных работ используется desktop-режим с Chat/RAG, Voice, Foto и Video. Установите зависимости командой `npm ci`, затем следуйте [отчёту лабораторных](docs/labs/README.md). Эти сервисы не входят в Docker-образ курсового модуля.
+Для лабораторных работ используется desktop-режим с Chat/RAG, Voice, Foto и Video. Зависимости Chat/RAG запускаются тем же Docker Compose-стендом, что и курсовой модуль; Electron-оболочка лабораторных запускается на Windows и подключается к контейнерному Open WebUI по `127.0.0.1:8080`. Установите зависимости командой `npm ci`, затем следуйте [отчёту лабораторных](docs/labs/README.md).
 
 ## Структура проекта
 
@@ -49,7 +77,7 @@ docs/presentation/           презентация и демонстрацио�
 
 ## Карта проекта
 
-В репозитории есть две связанные части: desktop-приложение для лабораторных работ и отдельный Docker-модуль курсовой работы. Desktop-код сохранён специально для проверки лабораторных № 1–4; Docker запускает курсовой модуль и дополнительно содержит полный исходный проект в `/project`.
+В репозитории есть две связанные части: desktop-приложение для лабораторных работ и Docker-стенд с backend-сервисами и курсовым модулем. Desktop-код сохранён специально для проверки лабораторных № 1–4; compose запускает Open WebUI, Ollama, pgvector и курсовой web-модуль, а исходный проект дополнительно доступен в `/project`.
 
 ### База desktop-приложения Open WebUI
 
@@ -87,7 +115,7 @@ docs/presentation/           презентация и демонстрацио�
 | `docs/coursework/`, `docs/presentation/` | текст курсовой, приложение со ссылками и презентация |
 | `tests/test_pet_matching.py`, `tests/test_pet_web.py`, `tests/test_marketplace_data.py` | проверки ядра, API и учебных данных |
 
-Для лабораторных запускайте desktop-сценарий из [отчёта лабораторных](docs/labs/README.md). Для курсовой используйте `docker compose up -d --build --wait` и откройте `http://localhost:8095`. Синтетические каталоги Ozon/Wildberries — учебный пример, официальные выгрузки в репозитории не хранятся.
+Для лабораторных запустите общий Compose-стенд и desktop-сценарий из [отчёта лабораторных](docs/labs/README.md). Для курсовой откройте `http://localhost:8095`. Синтетические каталоги Ozon/Wildberries — учебный пример, официальные выгрузки в репозитории не хранятся.
 
 ## Модель
 
