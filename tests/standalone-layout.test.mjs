@@ -49,6 +49,13 @@ test('browser shell mirrors the Electron RomaShell geometry and navigation', () 
   assert.doesNotMatch(app, /aside\s*\{\s*width:\s*250px/)
 })
 
+test('browser media previews permit local object URLs under the web CSP', () => {
+  const index = readFileSync(file('web/index.html'), 'utf8')
+
+  assert.match(index, /img-src[^;]*\bblob:/)
+  assert.match(index, /media-src[^;]*\bblob:/)
+})
+
 test('desktop and Docker package metadata stay separated', () => {
   const packageJson = JSON.parse(readFileSync(file('package.json'), 'utf8'))
   const dockerPackage = JSON.parse(readFileSync(file('docker/frontend-package.json'), 'utf8'))
