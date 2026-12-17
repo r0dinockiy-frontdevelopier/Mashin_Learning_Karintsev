@@ -53,7 +53,7 @@ npm run dev
 | `ollama` | Qwen 2.5 и Qwen3-эмбеддинги | 11434 |
 | `postgres` | PostgreSQL с расширением pgvector для RAG | 55432 |
 
-Voice, Foto и Video в браузере используют те же локальные сервисы Piper/F5-TTS, YOLO и Wav2Lip через адреса `ROMAAI_VOICE_URL`, `ROMAAI_VISION_URL` и `ROMAAI_VIDEO_URL` (в Compose по умолчанию — `host.docker.internal`). На Windows эти сервисы запускает desktop-компаньон по запросу; их исходники и bootstrap-скрипты находятся в `scripts/`. Поэтому порт `8095` остаётся единым входом, а тяжёлые модели не дублируются в курсовом образе.
+Voice, Foto и Video в браузере используют те же локальные сервисы Piper/F5-TTS, Whisper, YOLO и Wav2Lip через адреса `ROMAAI_TTS_URL`, `ROMAAI_VOICE_URL`, `ROMAAI_VISION_URL` и `ROMAAI_VIDEO_URL` (в Compose по умолчанию — `host.docker.internal`). Запись Voice сначала переводится в WAV в браузере и отправляется через `/api/transcribe`, поэтому Open WebUI не нужен `ffprobe` для WebM. На Windows эти сервисы запускает desktop-компаньон по запросу; их исходники и bootstrap-скрипты находятся в `scripts/`. Поэтому порт `8095` остаётся единым входом, а тяжёлые модели не дублируются в курсовом образе.
 
 Если Docker сообщает, что занят порт `11434`, `55432` или `8080`, сначала посмотрите владельца: `docker ps --format "table {{.Names}}\\t{{.Ports}}"`. Остановите только старый стенд этого проекта, затем повторите `docker compose up -d --build --wait`; том `ollama-data` сохраняет уже загруженные модели.
 

@@ -1,31 +1,30 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte'
+
   type Phase = 'ready' | 'listening' | 'thinking' | 'speaking' | 'error'
-  type Recognition = {
-    lang: string
-    continuous: boolean
-    interimResults: boolean
-    onstart: () => void
-    onend: () => void
-    onerror: (event: { error?: string }) => void
-    onresult: (event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void
-    start: () => void
-    stop: () => void
-  }
 
   let phase = $state<Phase>('ready')
-  let message = $state('Нажмите круг и задайте вопрос по-русски.')
+  let message = $state('Нажмите круг, скажите вопрос и нажмите круг ещё раз.')
   let level = $state(0)
-  let recognition: Recognition | null = null
+  let recorder: MediaRecorder | null = null
+  let stream: MediaStream | null = null
+  let chunks: Blob[] = []
   let audioContext: AudioContext | null = null
   let analyser: AnalyserNode | null = null
   let microphone: MediaStreamAudioSourceNode | null = null
-  let stream: MediaStream | null = null
   let animation = 0
+  let pulseStarted = 0
 
-  const browserWindow = window as Window & { SpeechRecognition?: new () => Recognition; webkitSpeechRecognition?: new () => Recognition }
-  const supported = Boolean(browserWindow.SpeechRecognition || browserWindow.webkitSpeechRecognition)
+  const supported = Boolean(navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== 'undefined')
 
-  function stopMeter() {
+  function recorderMimeType() {
+    for (const candidate of ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/webm']) {
+      if (MediaRecorder.isTypeSupported(candidate)) return candidate
+    }
+    return ''
+  }
+
+  function stopMeter(stopTracks = true) {
     if (animation) cancelAnimationFrame(animation)
     animation = 0
     level = 0
@@ -35,14 +34,18 @@
     analyser = null
     audioContext?.close().catch(() => undefined)
     audioContext = null
-    stream?.getTracks().forEach((track) => track.stop())
-    stream = null
+    if (stopTracks) {
+      stream?.getTracks().forEach((track) => track.stop())
+      stream = null
+    }
   }
 
-  function startMeter() {
-    navigator.mediaDevices?.getUserMedia({ audio: true }).then((media) => {
-      stream = media
-      audioContext = new AudioContext()
+  function startMeter(media: MediaStream) {
+    stream = media
+    try {
+      const AudioContextConstructor = window.AudioContext ?? (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+      if (!AudioContextConstructor) return
+      audioContext = new AudioContextConstructor()
       analyser = audioContext.createAnalyser()
       analyser.fftSize = 256
       microphone = audioContext.createMediaStreamSource(media)
@@ -55,13 +58,88 @@
         animation = requestAnimationFrame(tick)
       }
       tick()
-    }).catch(() => undefined)
+    } catch {
+      // Recording still works when an embedded browser does not expose AudioContext.
+    }
+  }
+
+  function startOutputPulse() {
+    pulseStarted = performance.now()
+    const tick = (now: number) => {
+      if (phase !== 'speaking') return
+      level = 0.25 + (Math.sin((now - pulseStarted) / 90) + 1) * 0.17
+      animation = requestAnimationFrame(tick)
+    }
+    animation = requestAnimationFrame(tick)
+  }
+
+  function arrayBufferToBase64(buffer: ArrayBuffer) {
+    const bytes = new Uint8Array(buffer)
+    let binary = ''
+    for (let index = 0; index < bytes.length; index += 0x8000) {
+      binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000))
+    }
+    return btoa(binary)
+  }
+
+  function audioBufferToWav(audio: AudioBuffer) {
+    const channelCount = Math.max(1, audio.numberOfChannels)
+    const frameCount = audio.length
+    const dataSize = frameCount * channelCount * 2
+    const output = new ArrayBuffer(44 + dataSize)
+    const view = new DataView(output)
+    const writeText = (offset: number, value: string) => {
+      for (let index = 0; index < value.length; index += 1) view.setUint8(offset + index, value.charCodeAt(index))
+    }
+    writeText(0, 'RIFF')
+    view.setUint32(4, 36 + dataSize, true)
+    writeText(8, 'WAVE')
+    writeText(12, 'fmt ')
+    view.setUint32(16, 16, true)
+    view.setUint16(20, 1, true)
+    view.setUint16(22, channelCount, true)
+    view.setUint32(24, audio.sampleRate, true)
+    view.setUint32(28, audio.sampleRate * channelCount * 2, true)
+    view.setUint16(32, channelCount * 2, true)
+    view.setUint16(34, 16, true)
+    writeText(36, 'data')
+    view.setUint32(40, dataSize, true)
+    let offset = 44
+    for (let frame = 0; frame < frameCount; frame += 1) {
+      for (let channel = 0; channel < channelCount; channel += 1) {
+        const sample = Math.max(-1, Math.min(1, audio.getChannelData(channel)[frame] ?? 0))
+        view.setInt16(offset, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true)
+        offset += 2
+      }
+    }
+    return new Blob([output], { type: 'audio/wav' })
+  }
+
+  async function normaliseAudio(audio: Blob) {
+    if (audio.type.toLowerCase().startsWith('audio/wav')) return audio
+    const AudioContextConstructor = window.AudioContext ?? (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+    if (!AudioContextConstructor) return audio
+    const context = new AudioContextConstructor()
+    try {
+      return audioBufferToWav(await context.decodeAudioData(await audio.arrayBuffer()))
+    } finally {
+      await context.close().catch(() => undefined)
+    }
   }
 
   function speak(answer: string) {
     const utterance = new SpeechSynthesisUtterance(answer)
     utterance.lang = 'ru-RU'
-    utterance.onstart = () => (phase = 'speaking')
+    utterance.onstart = () => {
+      phase = 'speaking'
+      message = 'Отвечаю голосом…'
+      startOutputPulse()
+    }
+    utterance.onerror = () => {
+      phase = 'error'
+      message = 'Ответ получен, но браузер не смог включить озвучивание.'
+      stopMeter()
+    }
     utterance.onend = () => {
       phase = 'ready'
       message = 'Готово. Нажмите круг, чтобы продолжить разговор.'
@@ -69,7 +147,6 @@
     }
     speechSynthesis.cancel()
     speechSynthesis.speak(utterance)
-    startMeter()
   }
 
   async function ask(text: string) {
@@ -83,6 +160,7 @@
       })
       const payload = await response.json().catch(() => ({}))
       if (!response.ok) throw new Error(payload.error ?? 'Чат с локальной моделью недоступен.')
+      if (!payload.answer) throw new Error('Модель вернула пустой ответ.')
       speak(payload.answer)
     } catch (error) {
       phase = 'error'
@@ -91,63 +169,97 @@
     }
   }
 
-  function startConversation() {
+  async function transcribe(audio: Blob) {
+    phase = 'thinking'
+    message = 'Распознаю запись на русском…'
+    try {
+      const wav = await normaliseAudio(audio)
+      const response = await fetch('/api/transcribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          filename: 'voice.wav',
+          mimeType: 'audio/wav',
+          dataBase64: arrayBufferToBase64(await wav.arrayBuffer())
+        })
+      })
+      const payload = await response.json().catch(() => ({}))
+      if (!response.ok) throw new Error(payload.error ?? 'Локальное распознавание речи недоступно.')
+      const text = String(payload.text ?? '').trim()
+      if (!text) throw new Error('Пустой ответ распознавания. Попробуйте сказать громче.')
+      await ask(text)
+    } catch (error) {
+      phase = 'error'
+      message = error instanceof Error ? error.message : 'Не удалось распознать речь.'
+      stopMeter()
+    }
+  }
+
+  async function startConversation() {
     if (!supported) {
       phase = 'error'
-      message = 'В этом браузере нет распознавания речи. Откройте страницу в Chrome или Edge.'
+      message = 'Браузер не даёт доступ к микрофону. Разрешите микрофон для localhost:8095 или откройте Chrome/Edge.'
       return
     }
     if (phase === 'listening') {
-      recognition?.stop()
+      recorder?.stop()
       return
     }
-    const Constructor = browserWindow.SpeechRecognition ?? browserWindow.webkitSpeechRecognition
-    if (!Constructor) return
-    recognition = new Constructor()
-    recognition.lang = 'ru-RU'
-    recognition.continuous = false
-    recognition.interimResults = false
-    recognition.onstart = () => {
-      phase = 'listening'
-      message = 'Слушаю… говорите естественно, затем просто замолчите.'
-      startMeter()
-    }
-    recognition.onresult = (event) => {
-      const text = Array.from(event.results).map((result) => result[0]?.transcript ?? '').join(' ').trim()
-      stopMeter()
-      if (text) void ask(text)
-      else {
-        phase = 'error'
-        message = 'Не удалось распознать речь. Попробуйте ещё раз.'
+    if (phase === 'thinking' || phase === 'speaking') return
+    try {
+      const media = await navigator.mediaDevices.getUserMedia({ audio: true })
+      const mimeType = recorderMimeType()
+      recorder = mimeType ? new MediaRecorder(media, { mimeType }) : new MediaRecorder(media)
+      chunks = []
+      recorder.ondataavailable = (event) => {
+        if (event.data.size) chunks.push(event.data)
       }
-    }
-    recognition.onerror = (event) => {
-      phase = 'error'
-      message = event.error === 'not-allowed' ? 'Разрешите доступ к микрофону для этой страницы.' : 'Не удалось распознать речь.'
-      stopMeter()
-    }
-    recognition.onend = () => {
-      if (phase === 'listening') {
-        phase = 'ready'
-        message = 'Нажмите круг и задайте вопрос по-русски.'
+      recorder.onerror = () => {
+        phase = 'error'
+        message = 'Браузер остановил запись микрофона.'
         stopMeter()
       }
+      recorder.onstop = () => {
+        const recordingBlob = new Blob(chunks, { type: recorder?.mimeType || mimeType || 'audio/webm' })
+        stopMeter()
+        recorder = null
+        chunks = []
+        if (recordingBlob.size) void transcribe(recordingBlob)
+        else {
+          phase = 'error'
+          message = 'Запись получилась пустой. Попробуйте ещё раз.'
+        }
+      }
+      recorder.start(250)
+      phase = 'listening'
+      message = 'Слушаю… нажмите круг ещё раз, когда закончите вопрос.'
+      startMeter(media)
+    } catch (error) {
+      phase = 'error'
+      message = error instanceof DOMException && error.name === 'NotAllowedError'
+        ? 'Разрешите доступ к микрофону для этой страницы.'
+        : 'Не удалось запустить микрофон. Проверьте устройство и разрешения Windows.'
     }
-    recognition.start()
   }
+
+  onDestroy(() => {
+    speechSynthesis.cancel()
+    recorder?.stop()
+    stopMeter()
+  })
 </script>
 
 <section class="workspace voice-workspace">
   <header>
     <span class="eyebrow">ROMAAI · ЛАБОРАТОРНАЯ РАБОТА</span>
     <h1>Voice</h1>
-    <p>Голосовой чат прямо в браузере: распознавание и озвучивание ответа происходят без текстового поля.</p>
+    <p>Голосовой чат без текстового поля: запись отправляется в локальное русское распознавание, ответ озвучивается браузером.</p>
   </header>
-  <button class:active={phase === 'listening' || phase === 'speaking'} class="voice-orb" aria-label="Начать голосовой разговор" onclick={startConversation}>
+  <button class:active={phase === 'listening' || phase === 'speaking'} class="voice-orb" aria-label="Начать или остановить голосовой разговор" onclick={startConversation}>
     <span style={`transform: scale(${1 + level * 0.32})`}></span>
   </button>
   <p class="status" aria-live="polite">{message}</p>
-  <p class="hint">{supported ? 'Русский язык · микрофон браузера · SpeechSynthesis' : 'Нужен Chrome или Edge с поддержкой Speech Recognition'}</p>
+  <p class="hint">{supported ? 'Русский язык · запись MediaRecorder · локальный Whisper · SpeechSynthesis' : 'Нужен доступ браузера к микрофону'}</p>
 </section>
 
 <style>

@@ -7,7 +7,7 @@
   let outputUrl = $state('')
   let recording = $state(false)
   let busy = $state(false)
-  let message = $state('Загрузите портрет и запишите короткую фразу для липсинга.')
+  let message = $state('Загрузите портрет. Запишите голос или введите текст для автоматической озвучки.')
   let recorder: MediaRecorder | null = null
   let stream: MediaStream | null = null
   let chunks: Blob[] = []
@@ -41,17 +41,21 @@
   }
 
   async function generate() {
-    if (!image || !audio) return
+    if (!image || (!audio && !text.trim())) return
     busy = true
     message = 'Создаю ролик и синхронизирую губы…'
     try {
       const imageBytes = new Uint8Array(await image.arrayBuffer())
-      const audioBytes = new Uint8Array(await audio.arrayBuffer())
       let imageBinary = ''; imageBytes.forEach((value) => (imageBinary += String.fromCharCode(value)))
-      let audioBinary = ''; audioBytes.forEach((value) => (audioBinary += String.fromCharCode(value)))
+      let audioBase64 = ''
+      if (audio) {
+        const audioBytes = new Uint8Array(await audio.arrayBuffer())
+        let audioBinary = ''; audioBytes.forEach((value) => (audioBinary += String.fromCharCode(value)))
+        audioBase64 = btoa(audioBinary)
+      }
       const response = await fetch('/api/video', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ filename: image.name, mimeType: image.type, imageBase64: btoa(imageBinary), audioBase64: btoa(audioBinary), text })
+        body: JSON.stringify({ filename: image.name, mimeType: image.type, imageBase64: btoa(imageBinary), audioBase64, text })
       })
       const payload = await response.json().catch(() => ({}))
       if (!response.ok) throw new Error(payload.error ?? 'Локальный Video-сервис недоступен.')
@@ -66,7 +70,7 @@
 </script>
 
 <section class="workspace video-workspace">
-  <header><span class="eyebrow">ROMAAI · ЛАБОРАТОРНАЯ РАБОТА</span><h1>Video</h1><p>Фото + голосовая запись — короткий ролик с липсингом губ прямо в этой вкладке.</p></header>
+  <header><span class="eyebrow">ROMAAI · ЛАБОРАТОРНАЯ РАБОТА</span><h1>Video</h1><p>Фото + текст или голосовая запись — короткий ролик с липсингом губ прямо в этой вкладке.</p></header>
   <p class="status" aria-live="polite">{message}</p>
   <div class="video-grid">
     <section class="card">
@@ -74,9 +78,9 @@
       {#if imageUrl}<img src={imageUrl} alt="Портрет для липсинга" /><button onclick={() => imageInput?.click()}>Выбрать другой портрет</button>{:else}<strong>Выберите портрет</strong><button onclick={() => imageInput?.click()}>Загрузить фото</button>{/if}
     </section>
     <section class="card controls">
-      <label for="video-text">Текст для подписи (необязательно)</label><textarea id="video-text" bind:value={text} maxlength="300" placeholder="Например: Добрый день!"></textarea>
+      <label for="video-text">Текст для озвучки (обязательно, если без записи)</label><textarea id="video-text" bind:value={text} maxlength="300" placeholder="Например: Добрый день!"></textarea>
       <button class:recording onclick={record}>{recording ? 'Остановить запись' : 'Записать голос'}</button>
-      <button disabled={!image || !audio || busy} onclick={generate}>{busy ? 'Генерирую…' : 'Создать Video'}</button>
+      <button disabled={!image || (!audio && !text.trim()) || busy} onclick={generate}>{busy ? 'Генерирую…' : 'Создать Video'}</button>
       {#if audio}<audio controls src={URL.createObjectURL(audio)}></audio>{/if}
     </section>
   </div>

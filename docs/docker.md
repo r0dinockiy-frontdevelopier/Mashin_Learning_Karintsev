@@ -18,7 +18,7 @@ npm ci
 npm run dev
 ```
 
-После `npm run dev` открывается единое окно RomaAI со всеми вкладками. В Docker тот же интерфейс доступен на **http://localhost:8095**. Chat/Voice/Foto/Video используют same-origin маршруты `/api/chat`, `/api/vision` и `/api/video`; если локальный сервис модели не запущен, вкладка показывает его фактическое состояние, а не зависает.
+После `npm run dev` открывается единое окно RomaAI со всеми вкладками. В Docker тот же интерфейс доступен на **http://localhost:8095**. Chat/Voice/Foto/Video используют same-origin маршруты `/api/chat`, `/api/transcribe`, `/api/vision` и `/api/video`; текст в Video автоматически озвучивается через `ROMAAI_TTS_URL`, а Voice отправляет нормализованный WAV в локальный Whisper. Если локальный сервис модели не запущен, вкладка показывает его фактическое состояние, а не зависает.
 
 ### Сервисы Compose
 

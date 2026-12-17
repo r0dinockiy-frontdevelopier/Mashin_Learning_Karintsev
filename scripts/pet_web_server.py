@@ -21,6 +21,7 @@ CHAT_BASE_URL = os.environ.get('ROMAAI_CHAT_URL', 'http://host.docker.internal:8
 VISION_BASE_URL = os.environ.get('ROMAAI_VISION_URL', 'http://host.docker.internal:8092').rstrip('/')
 VIDEO_BASE_URL = os.environ.get('ROMAAI_VIDEO_URL', 'http://host.docker.internal:8094').rstrip('/')
 VOICE_BASE_URL = os.environ.get('ROMAAI_VOICE_URL', 'http://host.docker.internal:8093').rstrip('/')
+TTS_BASE_URL = os.environ.get('ROMAAI_TTS_URL', 'http://host.docker.internal:8091').rstrip('/')
 PROXY_TIMEOUT = int(os.environ.get('ROMAAI_PROXY_TIMEOUT', '45'))
 chat_token = None
 
@@ -69,7 +70,7 @@ def multipart(parts):
     return boundary, b''.join(chunks)
 
 
-def proxy_multipart(url, parts, accept_json=True):
+def proxy_multipart(url, parts, accept_json=True, timeout=None):
     boundary, body = multipart(parts)
     request = urllib.request.Request(
         url,
@@ -77,11 +78,49 @@ def proxy_multipart(url, parts, accept_json=True):
         headers={'Content-Type': f'multipart/form-data; boundary={boundary}'},
         method='POST',
     )
-    with urllib.request.urlopen(request, timeout=PROXY_TIMEOUT) as response:
+    with urllib.request.urlopen(request, timeout=timeout or PROXY_TIMEOUT) as response:
         raw = response.read()
         if accept_json:
             return json.loads(raw.decode('utf-8'))
         return {'videoBase64': base64.b64encode(raw).decode('ascii'), 'mimeType': response.headers.get_content_type()}
+
+
+def proxy_audio(url, payload):
+    raw = json.dumps(payload, ensure_ascii=False).encode('utf-8')
+    request = urllib.request.Request(url, data=raw, headers={'Content-Type': 'application/json'}, method='POST')
+    with urllib.request.urlopen(request, timeout=PROXY_TIMEOUT) as response:
+        audio = response.read()
+        if not audio:
+            raise ValueError('Сервис озвучки вернул пустое аудио.')
+        return audio
+
+
+def proxy_transcription(payload, filename, mime_type):
+    global chat_token
+    if not chat_token:
+        session = proxy_json(f'{CHAT_BASE_URL}/api/v1/auths/signin', {'email': 'admin@localhost', 'password': 'admin'})
+        chat_token = session.get('token') if isinstance(session, dict) else None
+    boundary, body = multipart([
+        ('file', payload, mime_type, filename),
+        ('language', 'ru', None, None),
+    ])
+    headers = {'Content-Type': f'multipart/form-data; boundary={boundary}'}
+    if chat_token:
+        headers['Authorization'] = f'Bearer {chat_token}'
+    request = urllib.request.Request(
+        f'{CHAT_BASE_URL}/api/v1/audio/transcriptions', data=body, headers=headers, method='POST'
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=max(PROXY_TIMEOUT, 120)) as response:
+            value = json.loads(response.read().decode('utf-8'))
+    except urllib.error.HTTPError as error:
+        if error.code == 401:
+            chat_token = None
+        raise
+    text = value.get('text') if isinstance(value, dict) else None
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError('Сервис распознавания вернул пустой текст.')
+    return {'text': text.strip()}
 
 
 def proxy_error(error):
@@ -139,7 +178,7 @@ def make_server(host, port, static_dir, data_dir):
                 super().do_GET()
 
         def do_POST(self):
-            if self.path not in {'/api/pet', '/api/chat', '/api/vision', '/api/video'}:
+            if self.path not in {'/api/pet', '/api/chat', '/api/vision', '/api/video', '/api/transcribe'}:
                 self.json_response({'error': 'Маршрут не найден.'}, 404)
                 return
             origin = self.headers.get('Origin')
@@ -185,19 +224,41 @@ def make_server(host, port, static_dir, data_dir):
                     except Exception as error:
                         self.json_response({'error': proxy_error(error)}, 503)
                         return
+                elif self.path == '/api/transcribe':
+                    payload = base64.b64decode(request.get('dataBase64', ''), validate=True)
+                    if not payload:
+                        raise ValueError('Аудиозапись пустая.')
+                    filename = request.get('filename') or 'voice.webm'
+                    mime_type = request.get('mimeType') or mimetypes.guess_type(filename)[0] or 'audio/webm'
+                    try:
+                        value = proxy_transcription(payload, filename, mime_type)
+                    except Exception as error:
+                        self.json_response({'error': proxy_error(error)}, 503)
+                        return
                 elif self.path == '/api/video':
                     image = base64.b64decode(request.get('imageBase64', ''), validate=True)
-                    audio = base64.b64decode(request.get('audioBase64', ''), validate=True)
+                    text = str(request.get('text', '')).strip()
+                    audio_value = request.get('audioBase64', '')
+                    audio = base64.b64decode(audio_value, validate=True)
                     filename = request.get('filename') or 'portrait.jpg'
+                    if not audio:
+                        if not text:
+                            raise ValueError('Для видео нужен текст или записанное аудио.')
+                        try:
+                            audio = proxy_audio(f'{TTS_BASE_URL}/speak', {'text': text})
+                        except Exception as error:
+                            self.json_response({'error': proxy_error(error)}, 503)
+                            return
                     try:
                         value = proxy_multipart(
                             f'{VIDEO_BASE_URL}/generate',
                             [
                                 ('image', image, request.get('mimeType') or 'image/jpeg', filename),
                                 ('audio', audio, 'audio/wav', 'speech.wav'),
-                                ('text', request.get('text', ''), None, None),
+                                ('text', text, None, None),
                             ],
                             accept_json=False,
+                            timeout=max(PROXY_TIMEOUT, 300),
                         )
                     except Exception as error:
                         self.json_response({'error': proxy_error(error)}, 503)
@@ -222,7 +283,6 @@ def make_server(host, port, static_dir, data_dir):
                     value = {'saved': True}
                 elif action in ACTIONS:
                     if action == 'demo':
-                        import base64
                         value = {side: run_worker({'action': 'import', 'filename': name, 'data': base64.b64encode((CATALOGS / name).read_bytes()).decode()})
                                  for side, name in [('left', 'ozon-synthetic.csv'), ('right', 'wb-synthetic.csv')]}
                     else:

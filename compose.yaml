@@ -12,6 +12,7 @@ services:
       # On Windows these endpoints are provided by the desktop companion.
       ROMAAI_CHAT_URL: ${ROMAAI_CHAT_URL:-http://host.docker.internal:8080}
       ROMAAI_VOICE_URL: ${ROMAAI_VOICE_URL:-http://host.docker.internal:8093}
+      ROMAAI_TTS_URL: ${ROMAAI_TTS_URL:-http://host.docker.internal:8091}
       ROMAAI_VISION_URL: ${ROMAAI_VISION_URL:-http://host.docker.internal:8092}
       ROMAAI_VIDEO_URL: ${ROMAAI_VIDEO_URL:-http://host.docker.internal:8094}
     restart: unless-stopped
