@@ -1,6 +1,6 @@
 <script lang="ts">
-  import Products from '../../src/renderer/src/lib/components/RomaProductsWorkspace.svelte'
-  import logo from '../../src/renderer/src/assets/roma-webui-logo.png'
+  import Products from './components/RomaProductsWorkspace.svelte'
+  import logo from './assets/roma-webui-logo.png'
 </script>
 
 <div class="shell">
@@ -13,7 +13,7 @@
 </div>
 
 <style>
-  @font-face { font-family: Archivo; src: url('../../src/renderer/src/lib/assets/fonts/Archivo-Variable.ttf'); font-display: swap; }
+  @font-face { font-family: Archivo; src: url('./assets/Archivo-Variable.ttf'); font-display: swap; }
   :global(*) { box-sizing: border-box; }
   :global(body) { margin: 0; font-family: Archivo, Arial, sans-serif; background: #0d121c; color: #e4e9f2; }
   :global(button), :global(input), :global(select) { font: inherit; }

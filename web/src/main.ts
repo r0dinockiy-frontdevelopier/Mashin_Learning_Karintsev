@@ -1,5 +1,4 @@
 import { mount } from 'svelte'
-import 'tailwindcss/preflight.css'
 import App from './App.svelte'
 
 async function request(payload: Record<string, unknown>) {

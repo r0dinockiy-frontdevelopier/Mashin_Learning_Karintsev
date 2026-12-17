@@ -10,7 +10,7 @@ const rows = ['match', 'accepted', 'review', 'unmatched', 'rejected'].map((statu
 }))
 
 test('result filters include manual decisions in their summary groups', async () => {
-  const helper = await import('../src/renderer/src/lib/roma/pet-results.ts').catch(() => ({}))
+  const helper = await import('../web/src/lib/pet-results.ts').catch(() => ({}))
   assert.equal(typeof helper.getPetResultPage, 'function', 'Results view helper is missing')
   assert.deepEqual(
     helper.getPetResultPage(rows, 'match', '', 1).rows.map((r) => r.status),
@@ -28,7 +28,7 @@ test('result filters include manual decisions in their summary groups', async ()
 })
 
 test('results search combines both titles and identifiers with the active filter', async () => {
-  const { getPetResultPage } = await import('../src/renderer/src/lib/roma/pet-results.ts')
+  const { getPetResultPage } = await import('../web/src/lib/pet-results.ts')
   assert.equal(getPetResultPage(rows, 'all', '  КОШЕК  ', 1).total, 5)
   assert.deepEqual(
     getPetResultPage(rows, 'match', 'b-1', 1).rows.map((r) => r.leftId),
@@ -38,7 +38,7 @@ test('results search combines both titles and identifiers with the active filter
 })
 
 test('pagination bounds long catalogs and clamps after a filter or decision', async () => {
-  const { getPetResultPage } = await import('../src/renderer/src/lib/roma/pet-results.ts')
+  const { getPetResultPage } = await import('../web/src/lib/pet-results.ts')
   const many = Array.from({ length: 240 }, (_, i) => ({ ...rows[0], leftId: `item-${i}` }))
   const page = getPetResultPage(many, 'all', '', 12)
   assert.equal(page.rows.length, 20)

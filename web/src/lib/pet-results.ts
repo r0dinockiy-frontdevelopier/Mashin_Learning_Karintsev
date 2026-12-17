@@ -1,4 +1,4 @@
-import type { PetMatchRow } from '../../../../shared/pet-matching'
+import type { PetMatchRow } from './pet-matching'
 
 export type PetResultFilter = 'all' | PetMatchRow['status']
 

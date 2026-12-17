@@ -1,12 +1,12 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { getPetResultPage, type PetResultFilter } from '../roma/pet-results'
+  import { getPetResultPage, type PetResultFilter } from '../lib/pet-results'
   import type {
     PetCatalog,
     PetMatchRow,
     PetMatchResult,
     PetSession
-  } from '../../../../shared/pet-matching'
+  } from '../lib/pet-matching'
 
   let left = $state<PetCatalog | null>(null)
   let right = $state<PetCatalog | null>(null)
