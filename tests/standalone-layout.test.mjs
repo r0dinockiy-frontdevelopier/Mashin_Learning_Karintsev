@@ -39,6 +39,16 @@ test('browser shell mounts working laboratory workspaces instead of a Docker-onl
   assert.doesNotMatch(app, /Полный локальный запуск мультимедийного сервиса выполняется desktop-оболочкой/, 'web tabs must not be placeholders')
 })
 
+test('browser shell mirrors the Electron RomaShell geometry and navigation', () => {
+  const app = readFileSync(file('web/src/App.svelte'), 'utf8')
+
+  assert.match(app, /grid-template-columns:\s*minmax\(230px, min\(27vw, 360px\)\)/)
+  assert.match(app, /rounded-br|border-radius:\s*0 0 34px 0/)
+  assert.match(app, /Settings/)
+  assert.match(app, /overflow:\s*hidden/)
+  assert.doesNotMatch(app, /aside\s*\{\s*width:\s*250px/)
+})
+
 test('desktop and Docker package metadata stay separated', () => {
   const packageJson = JSON.parse(readFileSync(file('package.json'), 'utf8'))
   const dockerPackage = JSON.parse(readFileSync(file('docker/frontend-package.json'), 'utf8'))
