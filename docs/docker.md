@@ -22,7 +22,7 @@ docker compose up -d --build --wait
 
 Команда получает только Compose-конфигурацию и готовый образ `ghcr.io/r0dinockiy-frontdevelopier/mashin-learning-karintsev:main`; исходники проекта на компьютер не устанавливаются. После запуска откройте **http://localhost:8095**. При первом запуске Docker также загрузит модели Ollama, поэтому потребуется свободное место и время на скачивание.
 
-В Docker единый интерфейс доступен на **http://localhost:8095**. Команда `npm run dev` нужна только для отдельной проверки Electron-оболочки лабораторных работ. Chat/Voice/Foto/Video используют same-origin маршруты `/api/chat`, `/api/transcribe`, `/api/vision` и `/api/video`; текст в Video автоматически озвучивается через `ROMAAI_TTS_URL`, а Voice отправляет нормализованный WAV в локальный Whisper. Если локальный сервис модели не запущен, вкладка показывает его фактическое состояние, а не зависает.
+В Docker единый интерфейс доступен на **http://localhost:8095**. Команда `npm run dev` нужна только для отдельной проверки Electron-оболочки лабораторных работ. Chat/Voice/Foto/Video используют same-origin маршруты `/api/chat`, `/api/transcribe`, `/api/vision` и `/api/video`; Chat подключается к `openwebui`, Foto — к контейнеру `vision` с YOLO11n. Текст в Video автоматически озвучивается через `ROMAAI_TTS_URL`, а Voice отправляет нормализованный WAV в локальный Whisper. Если локальный сервис Voice или Video не запущен, вкладка показывает его фактическое состояние, а не зависает.
 
 ### Сервисы Compose
 
