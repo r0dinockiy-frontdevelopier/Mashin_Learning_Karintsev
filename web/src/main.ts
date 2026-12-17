@@ -11,7 +11,7 @@ async function request(payload: Record<string, unknown>) {
   return result
 }
 
-Object.assign(window, { electronAPI: {
+Object.assign(window, { romaApi: {
   getPetMatchingStatus: () => request({ action: 'status' }),
   preparePetMatching: () => request({ action: 'status' }),
   getPetMatchingDemo: () => request({ action: 'demo' }),

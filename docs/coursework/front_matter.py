@@ -83,7 +83,7 @@ def add_assignment_form(document, topic):
           'Каринцеву Роману Руслановичу, группа 831-71.', before=8, blank_lines=1)
     field(document, 'Тема работы (проекта): ', '«' + topic + '».')
     field(document, 'Исходные данные к проекту: ',
-          'предметная область зоотоваров; локальный проект RomaAI на основе Open WebUI Desktop; '
+          'предметная область зоотоваров; standalone-проект RomaAI; '
           'синтетические каталоги Ozon и Wildberries; форматы CSV/XLSX.', blank_lines=1)
     field(document, 'Содержание расчетно-пояснительной записки '
           '(включая вопросы стандартизации и контроля качества): ',

@@ -70,7 +70,7 @@
       result: $state.snapshot(result)
     }
     try {
-      await window.electronAPI.savePetMatchingSession(state)
+      await window.romaApi.savePetMatchingSession(state)
     } catch {
       message += ' Не удалось сохранить сессию; перед закрытием выгрузите CSV.'
     }
@@ -87,7 +87,7 @@
     failed = false
     message = `Читаю ${file.name}…`
     try {
-      const catalog = await window.electronAPI.importPetCatalog(await file.arrayBuffer(), file.name)
+      const catalog = await window.romaApi.importPetCatalog(await file.arrayBuffer(), file.name)
       if (side === 'left') left = catalog
       else right = catalog
       result = null
@@ -109,7 +109,7 @@
     failed = false
     message = 'Сопоставляю названия и проверяю характеристики товаров…'
     try {
-      result = await window.electronAPI.matchPetCatalogs(
+      result = await window.romaApi.matchPetCatalogs(
         $state.snapshot(left.products),
         $state.snapshot(right.products)
       )
@@ -132,7 +132,7 @@
     failed = false
     message = 'Загружаю учебные каталоги…'
     try {
-      const data = await window.electronAPI.getPetMatchingDemo()
+      const data = await window.romaApi.getPetMatchingDemo()
       left = data.left
       right = data.right
       result = null
@@ -150,7 +150,7 @@
     failed = false
     message = 'Подготавливаю модуль сопоставления…'
     try {
-      const status = await window.electronAPI.preparePetMatching()
+      const status = await window.romaApi.preparePetMatching()
       ready = status.ready
       report = status.evaluation
       message = 'Модуль готов. Загрузите каталоги или запустите учебный пример.'
@@ -167,7 +167,7 @@
     busy = true
     failed = false
     try {
-      const file = await window.electronAPI.exportPetMatches($state.snapshot(result.rows))
+      const file = await window.romaApi.exportPetMatches($state.snapshot(result.rows))
       if (file) message = `Результат сохранён: ${file}`
     } catch (e) {
       message = errorText(e)
@@ -204,8 +204,8 @@
   onMount(() => {
     void (async () => {
       const [status, saved] = await Promise.allSettled([
-        window.electronAPI.getPetMatchingStatus(),
-        window.electronAPI.getPetMatchingSession()
+        window.romaApi.getPetMatchingStatus(),
+        window.romaApi.getPetMatchingSession()
       ])
       if (status.status === 'fulfilled') {
         ready = status.value.ready

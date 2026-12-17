@@ -1,6 +1,6 @@
 declare global {
   interface Window {
-    electronAPI: {
+    romaApi: {
       getPetMatchingStatus: () => Promise<any>
       preparePetMatching: () => Promise<any>
       getPetMatchingDemo: () => Promise<any>

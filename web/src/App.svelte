@@ -1,6 +1,6 @@
 <script lang="ts">
   import Products from './components/RomaProductsWorkspace.svelte'
-  import logo from './assets/roma-webui-logo.png'
+  import logo from './assets/romaai-logo.png'
 </script>
 
 <div class="shell">
