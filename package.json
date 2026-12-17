@@ -9,8 +9,8 @@
   "scripts": {
     "build:web": "vite build --config vite.web.config.mjs",
     "test:ui": "node --test tests/standalone-layout.test.mjs tests/pet-results-view.test.mjs",
-    "format": "prettier --plugin prettier-plugin-svelte --write .",
-    "lint": "eslint --cache .",
+    "format": "prettier --config config/.prettierrc.yaml --ignore-path config/.prettierignore --write .",
+    "lint": "eslint --cache --config config/eslint.config.mjs .",
     "typecheck:node": "tsc --noEmit -p tsconfig.node.json --composite false",
     "svelte-check": "svelte-check --tsconfig ./tsconfig.json",
     "typecheck": "npm run typecheck:node && npm run svelte-check",

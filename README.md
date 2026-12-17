@@ -38,6 +38,7 @@ web/                         Svelte-интерфейс курсового мод
 scripts/pet_matching/        нормализация, признаки, модель и оценки
 scripts/pet_web_server.py    локальный HTTP API
 docker/                      зависимости и переносимый compose-файл
+config/                      настройки ESLint и Prettier
 tests/                       тесты ядра, API и интерфейса
 docs/coursework/             исходники и материалы курсовой
 docs/labs/                   общий отчёт по лабораторным работам
