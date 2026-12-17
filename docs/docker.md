@@ -12,6 +12,16 @@ docker compose up -d --build --wait
 
 Контейнер `ollama-models` автоматически загружает `qwen2.5:3b` и `qwen3-embedding:4b` в общий том Ollama. После завершения откройте **http://localhost:8095**. Для Docker-показа не нужны отдельные команды `ollama pull`, `npm ci` и запуск Electron.
 
+## Запуск без репозитория
+
+Если нужно показать проект на чужом компьютере, клонировать репозиторий не требуется. Нужен только Docker Desktop и PowerShell:
+
+```powershell
+(Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/r0dinockiy-frontdevelopier/Mashin_Learning_Karintsev/main/docker/compose.registry.yaml).Content | docker compose -f - up -d --wait
+```
+
+Команда получает только Compose-конфигурацию и готовый образ `ghcr.io/r0dinockiy-frontdevelopier/mashin-learning-karintsev:main`; исходники проекта на компьютер не устанавливаются. После запуска откройте **http://localhost:8095**. При первом запуске Docker также загрузит модели Ollama, поэтому потребуется свободное место и время на скачивание.
+
 В Docker единый интерфейс доступен на **http://localhost:8095**. Команда `npm run dev` нужна только для отдельной проверки Electron-оболочки лабораторных работ. Chat/Voice/Foto/Video используют same-origin маршруты `/api/chat`, `/api/transcribe`, `/api/vision` и `/api/video`; текст в Video автоматически озвучивается через `ROMAAI_TTS_URL`, а Voice отправляет нормализованный WAV в локальный Whisper. Если локальный сервис модели не запущен, вкладка показывает его фактическое состояние, а не зависает.
 
 ### Сервисы Compose

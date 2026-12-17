@@ -1,0 +1,98 @@
+services:
+  romaai:
+    image: ghcr.io/r0dinockiy-frontdevelopier/mashin-learning-karintsev:main
+    pull_policy: always
+    init: true
+    ports:
+      - "127.0.0.1:${ROMAAI_PORT:-8095}:8080"
+    volumes:
+      - romaai-data:/data
+    environment:
+      ROMAAI_CHAT_URL: ${ROMAAI_CHAT_URL:-http://host.docker.internal:8080}
+      ROMAAI_VOICE_URL: ${ROMAAI_VOICE_URL:-http://host.docker.internal:8093}
+      ROMAAI_TTS_URL: ${ROMAAI_TTS_URL:-http://host.docker.internal:8091}
+      ROMAAI_VISION_URL: ${ROMAAI_VISION_URL:-http://host.docker.internal:8092}
+      ROMAAI_VIDEO_URL: ${ROMAAI_VIDEO_URL:-http://host.docker.internal:8094}
+    restart: unless-stopped
+
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: openwebui
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-1234}
+      POSTGRES_DB: openwebui
+    ports:
+      - "127.0.0.1:${ROMAWEBUI_PGVECTOR_PORT:-55432}:5432"
+    volumes:
+      - romaai-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U openwebui -d openwebui"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  ollama:
+    image: ollama/ollama:latest
+    ports:
+      - "127.0.0.1:${OLLAMA_PORT:-11434}:11434"
+    volumes:
+      - ollama-data:/root/.ollama
+    healthcheck:
+      test: ["CMD-SHELL", "ollama list >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  ollama-models:
+    image: ollama/ollama:latest
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["/usr/bin/sh", "-c"]
+    command: ["ollama pull qwen2.5:3b && ollama pull qwen3-embedding:4b"]
+    restart: "no"
+
+  openwebui:
+    image: ghcr.io/open-webui/open-webui:main
+    depends_on:
+      postgres:
+        condition: service_healthy
+      ollama-models:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:${WEBUI_PORT:-8080}:8080"
+    environment:
+      WEBUI_AUTH: "false"
+      ENABLE_SIGNUP: "false"
+      OLLAMA_BASE_URL: http://ollama:11434
+      DATABASE_URL: postgresql://openwebui:${POSTGRES_PASSWORD:-1234}@postgres:5432/openwebui
+      VECTOR_DB: pgvector
+      PGVECTOR_DB_URL: postgresql://openwebui:${POSTGRES_PASSWORD:-1234}@postgres:5432/openwebui
+      PGVECTOR_INITIALIZE_MAX_VECTOR_LENGTH: "2560"
+      PGVECTOR_USE_HALFVEC: "true"
+      RAG_EMBEDDING_ENGINE: ollama
+      RAG_EMBEDDING_MODEL: qwen3-embedding:4b
+      WHISPER_MODEL: base
+      WHISPER_LANGUAGE: ru
+    volumes:
+      - openwebui-data:/app/backend/data
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=5)\" >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+volumes:
+  romaai-data:
+    name: romaai-data
+  romaai-postgres-data:
+    name: romaai-postgres-data
+  ollama-data:
+    name: ollama-data
+  openwebui-data:
+    name: openwebui-data

@@ -30,6 +30,16 @@ docker compose up -d --build --wait
 
 Подробный сценарий показа и перенос готового образа описаны в [docs/docker.md](docs/docker.md).
 
+### Запуск без скачивания репозитория
+
+Пользователю не нужно клонировать проект или устанавливать Node.js/Python. При наличии только Docker Desktop выполните в PowerShell одну команду — она скачает Compose-конфигурацию и готовый образ RomaAI из GitHub:
+
+```powershell
+(Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/r0dinockiy-frontdevelopier/Mashin_Learning_Karintsev/main/docker/compose.registry.yaml).Content | docker compose -f - up -d --wait
+```
+
+Затем откройте [http://localhost:8095](http://localhost:8095). Исходный код на компьютер при этом не загружается. Образ публикуется автоматически из ветки `main` через GitHub Actions.
+
 ## Общий Docker-стенд: лабораторные и курсовая
 
 Из корня проекта запустите все сервисы одной командой:
