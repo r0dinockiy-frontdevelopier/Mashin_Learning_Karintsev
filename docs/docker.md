@@ -1,6 +1,6 @@
 # Запуск общего стенда RomaAI в Docker
 
-Compose-стенд поднимает курсовой web-модуль, backend Open WebUI для лабораторных, Ollama и PostgreSQL с pgvector. Desktop RomaAI запускается на Windows поверх этого стенда и показывает лабораторные вкладки Chat, Voice, Foto и Video.
+Compose-стенд поднимает backend-зависимости общего приложения: Open WebUI для Chat/RAG, Ollama, PostgreSQL с pgvector и API курсового модуля. Основной интерфейс — одно окно desktop RomaAI на Windows, где боковая навигация переключает Chat, Voice, Foto, Video и «Зоотовары».
 
 ## Запуск
 
@@ -18,7 +18,7 @@ npm ci
 npm run dev
 ```
 
-Курсовой web-интерфейс доступен на **http://localhost:8095**, а desktop RomaAI открывает лабораторные вкладки. Backend лабораторного Chat/RAG находится на **http://localhost:8080**.
+После `npm run dev` открывается единое окно RomaAI со всеми вкладками. **http://localhost:8095** — только браузерный preview курсового модуля и запасная проверка API; backend лабораторного Chat/RAG находится на **http://localhost:8080**.
 
 ### Сервисы Compose
 

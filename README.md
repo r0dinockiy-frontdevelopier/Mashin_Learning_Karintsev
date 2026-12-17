@@ -44,22 +44,22 @@ npm ci
 npm run dev
 ```
 
-Курсовой web-интерфейс «Зоотовары» доступен на `http://localhost:8095`, а desktop RomaAI открывает лабораторные вкладки Chat, Voice, Foto и Video. Для RAG скрипт подготовки использует `ROMAWEBUI_OLLAMA_PROBE_URL`: из Windows Ollama доступен через localhost, а внутри Open WebUI — по адресу `http://ollama:11434`.
+Основной сценарий показа — единое окно RomaAI после `npm run dev`: в одном интерфейсе доступны Chat, Voice, Foto, Video и «Зоотовары». Адрес `http://localhost:8095` оставлен как отдельный браузерный preview курсового модуля и для проверки API. Для RAG скрипт подготовки использует `ROMAWEBUI_OLLAMA_PROBE_URL`: из Windows Ollama доступен через localhost, а внутри Open WebUI — по адресу `http://ollama:11434`.
 
 | Сервис | Назначение | Порт на компьютере |
 | --- | --- | ---: |
-| `romaai` | web-интерфейс и API курсового сопоставления | 8095 |
+| `romaai` | браузерный preview и API курсового сопоставления; вкладка также встроена в RomaAI | 8095 |
 | `openwebui` | backend чата и RAG для лабораторных | 8080 |
 | `ollama` | Qwen 2.5 и Qwen3-эмбеддинги | 11434 |
 | `postgres` | PostgreSQL с расширением pgvector для RAG | 55432 |
 
-Voice, Foto и Video используют локальные Windows-сервисы Piper, YOLO и Wav2Lip, которые Electron запускает по запросу; их исходники и bootstrap-скрипты находятся в `scripts/`. Docker Compose обеспечивает для них общий backend, Ollama и векторную базу.
+Voice, Foto и Video используют локальные Windows-сервисы Piper, YOLO и Wav2Lip, которые единое окно Electron запускает по запросу; их исходники и bootstrap-скрипты находятся в `scripts/`. Docker Compose обеспечивает для этого же окна общий backend, Ollama и векторную базу.
 
 Если Docker сообщает, что занят порт `11434`, `55432` или `8080`, сначала посмотрите владельца: `docker ps --format "table {{.Names}}\\t{{.Ports}}"`. Остановите только старый стенд этого проекта, затем повторите `docker compose up -d --build --wait`; том `ollama-data` сохраняет уже загруженные модели.
 
 ## Desktop для лабораторных
 
-Для лабораторных работ используется desktop-режим с Chat/RAG, Voice, Foto и Video. Зависимости Chat/RAG запускаются тем же Docker Compose-стендом, что и курсовой модуль; Electron-оболочка лабораторных запускается на Windows и подключается к контейнерному Open WebUI по `127.0.0.1:8080`. Установите зависимости командой `npm ci`, затем следуйте [отчёту лабораторных](docs/labs/README.md).
+Для лабораторных и курсовой используется один desktop-режим: боковая навигация RomaAI переключает Chat/RAG, Voice, Foto, Video и «Зоотовары» без открытия отдельных приложений. Зависимости Chat/RAG запускаются Docker Compose, а Electron-оболочка на Windows подключается к ним по `127.0.0.1:8080`. Установите зависимости командой `npm ci`, затем следуйте [отчёту лабораторных](docs/labs/README.md).
 
 ## Структура проекта
 
