@@ -13,7 +13,7 @@ from pypdf import PdfReader
 
 ROOT = Path(__file__).resolve().parents[2]
 TMP = ROOT / '.roma-local/coursework'
-FINAL = ROOT / 'docs/artifacts/Курсовая работа — сопоставление зоотоваров — итог.docx'
+FINAL = ROOT / 'Курсовая работа — сопоставление зоотоваров — итог.docx'
 NS = {'w':'http://schemas.openxmlformats.org/wordprocessingml/2006/main',
       'r':'http://schemas.openxmlformats.org/officeDocument/2006/relationships'}
 

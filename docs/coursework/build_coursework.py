@@ -26,7 +26,7 @@ from front_matter import add_assignment_form, add_normcontrol_form, SUPERVISOR_N
 
 ROOT = Path(__file__).resolve().parents[2]
 REF = ROOT / 'docs/coursework/template/Курсовая работа Каринцев.docx'
-OUT = Path(os.environ.get('ROMA_REPORT_OUTPUT', str(ROOT / 'docs/artifacts/Курсовая работа — сопоставление зоотоваров — итог.docx')))
+OUT = Path(os.environ.get('ROMA_REPORT_OUTPUT', str(ROOT / 'Курсовая работа — сопоставление зоотоваров — итог.docx')))
 SOURCE = Path(os.environ.get('ROMA_REPORT_SOURCE', str(ROOT / 'docs/coursework/pet-product-matching.md')))
 LAB_MODE = os.environ.get('ROMA_REPORT_KIND') == 'labs'
 TMP = ROOT / '.roma-local/coursework'
