@@ -35,7 +35,7 @@ docker compose up -d --build --remove-orphans --wait
 Не нужно клонировать проект или устанавливать Node.js/Python. При наличии только Docker Desktop выполните в PowerShell одну команду — она скачает Compose-конфигурацию и готовый образ RomaAI из GitHub:
 
 ```powershell
-(Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/r0dinockiy-frontdevelopier/Mashin_Learning_Karintsev/main/docker/compose.registry.yaml).Content | docker compose -f - up -d --remove-orphans --wait
+(Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/r0dinockiy-frontdevelopier/Mashin_Learning_Karintsev/9ffd56c/docker/compose.registry.yaml).Content | docker compose -f - up -d --remove-orphans --wait
 ```
 
 Затем откройте [http://localhost:8095](http://localhost:8095). Исходный код на компьютер при этом не загружается. Образ публикуется автоматически из ветки `main` через GitHub Actions.

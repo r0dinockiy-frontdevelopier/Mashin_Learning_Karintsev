@@ -17,7 +17,7 @@ docker compose up -d --build --remove-orphans --wait
 Если нужно показать проект на чужом компьютере, клонировать репозиторий не требуется. Нужен только Docker Desktop и PowerShell:
 
 ```powershell
-(Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/r0dinockiy-frontdevelopier/Mashin_Learning_Karintsev/main/docker/compose.registry.yaml).Content | docker compose -f - up -d --remove-orphans --wait
+(Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/r0dinockiy-frontdevelopier/Mashin_Learning_Karintsev/9ffd56c/docker/compose.registry.yaml).Content | docker compose -f - up -d --remove-orphans --wait
 ```
 
 Команда получает только Compose-конфигурацию и готовый образ `ghcr.io/r0dinockiy-frontdevelopier/mashin-learning-karintsev:main`; исходники проекта на компьютер не устанавливаются. После запуска откройте **http://localhost:8095**. При первом запуске Docker также загрузит модели Ollama, поэтому потребуется свободное место и время на скачивание.
