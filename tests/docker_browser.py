@@ -43,14 +43,14 @@ def verify(page, folder):
         assert len(rows) == 241 and 'OZ-SYN-' in str(rows[1])
     page.reload()
     page.get_by_text('Восстановлены каталоги').wait_for()
-    print('Products: 240 rows, 115/57/68, exported CSV, restored session', flush=True)
+    print('::notice::Products: 240 rows, 115/57/68, exported CSV, restored session', flush=True)
 
     button('Chat').click()
     page.get_by_label('Сообщение для Chat').fill('Как расшифровывается КНИТУ? Назови полное название вуза.')
     answer = call('chat', button('Отправить').click)
     assert 'knrtu.md' in answer['sources'] and 'технологич' in answer['answer'].lower(), answer
     page.locator('article.assistant').get_by_text('knrtu.md', exact=False).wait_for()
-    print('Chat: Qwen + knrtu.md', answer['answer'][:140], flush=True)
+    print('::notice::Chat: Qwen + knrtu.md', answer['answer'][:140], flush=True)
 
     button('Voice').click()
     orb = page.locator('.voice-orb')
@@ -64,14 +64,14 @@ def verify(page, folder):
         assert chat.value.ok and chat.value.json()['answer'], chat.value.status
     assert speech.value.ok and len(speech.value.json()['audioBase64']) > 5000
     page.get_by_text('Готово. Нажмите круг', exact=False).wait_for(timeout=180000)
-    print('Voice: recorded, recognized, answered, played', transcript, flush=True)
+    print('::notice::Voice: recorded, recognized, answered, played', transcript, flush=True)
 
     button('Foto').click()
     page.locator('input[type=file]').set_input_files(folder / 'portrait.jpg')
     photo = call('vision', button('Найти объекты').click)
     assert any(d['label'] == 'person' for d in photo['detections']), photo['detections']
     page.wait_for_function("document.querySelector('img.annotated')?.naturalWidth > 100")
-    print('Foto: detected person, decoded annotated image', flush=True)
+    print('::notice::Foto: detected person, decoded annotated image', flush=True)
 
     button('Video').click()
     page.locator('input[type=file]').set_input_files(folder / 'portrait.jpg')
@@ -95,13 +95,13 @@ def verify(page, folder):
             const v = document.querySelector('video')
             return v.currentTime > .2 && v.webkitAudioDecodedByteCount > 0
         }""")
-        print('Video:', mode, 'played MP4 with sound', len(result['videoBase64']), flush=True)
+        print('::notice::Video:', mode, 'played MP4 with sound', len(result['videoBase64']), flush=True)
 
     button('Settings').click()
     page.get_by_role('heading', name='Settings').wait_for()
     page.get_by_text('Все сервисы подключены', exact=False).wait_for()
     assert not errors, errors
-    print('Settings: visible, no uncaught page errors', flush=True)
+    print('::notice::Settings: visible, no uncaught page errors', flush=True)
 
 
 if __name__ == '__main__':
@@ -118,14 +118,14 @@ if __name__ == '__main__':
         with wave.open(str(wav)) as stream:
             duration = round(stream.getnframes() * 1000 / stream.getframerate())
             assert duration > 1000
-        browser = pw.chromium.launch(channel='chrome', args=[
+        browser = pw.chromium.launch(channel=os.getenv('ROMAAI_BROWSER', 'chrome'), args=[
             '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream',
             f'--use-file-for-fake-audio-capture={wav}',
         ])
         try:
             verify(browser.new_page(), directory)
         except Exception as exc:
-            print('::error::' + str(exc).splitlines()[0][:400], flush=True)
+            print('::error::' + (str(exc) or type(exc).__name__).splitlines()[0][:400], flush=True)
             raise
         finally:
             browser.close()

@@ -67,11 +67,22 @@ jobs:
         working-directory: ${{ runner.temp }}
         run: |
           curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/docker/compose.registry.yaml" | docker compose -p romaai -f - up -d --wait --wait-timeout 2400
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install browser test dependencies
+        run: |
+          python -m venv "$RUNNER_TEMP/qa"
+          "$RUNNER_TEMP/qa/bin/python" -m pip install playwright pillow
+          google-chrome --version
       - name: Check all tabs in Chrome
         run: |
-          python -m pip install playwright pillow
-          python tests/docker_browser.py
+          set -o pipefail
+          "$RUNNER_TEMP/qa/bin/python" -u tests/docker_browser.py 2>&1 | tee "$RUNNER_TEMP/browser.log" || {
+            echo "::error::$(tail -n 8 "$RUNNER_TEMP/browser.log" | tr '\n' ' ' | cut -c1-800)"
+            exit 1
+          }
       - name: Diagnose failed deployment
         if: failure()
         run: |
