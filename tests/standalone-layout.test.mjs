@@ -56,16 +56,24 @@ test('browser media previews permit local object URLs under the web CSP', () => 
   assert.match(index, /media-src[^;]*\bblob:/)
 })
 
-test('Docker one-command startup provisions the Ollama models in one container', () => {
+test('both Docker launch paths wait for the models and run all services internally', () => {
+  for (const path of ['compose.yaml', 'docker/compose.registry.yaml']) {
+    const config = readFileSync(file(path), 'utf8')
+    assert.doesNotMatch(config, /host\.docker\.internal|ollama-models:/)
+    for (const model of ['qwen2.5:3b', 'qwen3-embedding:4b']) {
+      assert.ok(config.includes('ollama show ' + model))
+      assert.ok(config.includes('ollama pull ' + model))
+    }
+    for (const name of ['TTS', 'VISION', 'VIDEO', 'VOICE']) {
+      assert.ok(config.includes('ROMAAI_' + name + '_URL: http://vision:8092'))
+    }
+    assert.match(config, /ROMAAI_RAG_DB/)
+    assert.match(config, /ROMAAI_CHAT_URL: http:\/\/openwebui:8080/)
+  }
+  const registry = readFileSync(file('docker/compose.registry.yaml'), 'utf8')
+  assert.doesNotMatch(registry, /build:|host\.docker\.internal/)
+  assert.equal(registry.match(/ports:/g).length, 1)
   const compose = readFileSync(file('compose.yaml'), 'utf8')
-
-  assert.match(compose, /ollama serve & server_pid=\$\$!;/)
-  assert.match(compose, /ollama pull qwen2\.5:3b;/)
-  assert.match(compose, /ollama pull qwen3-embedding:4b;/)
-  assert.doesNotMatch(compose, /ollama-models:/)
-  assert.match(compose, /condition: service_healthy/)
-  assert.match(compose, /ROMAAI_CHAT_URL: \$\{ROMAAI_CHAT_URL:-http:\/\/openwebui:8080\}/)
-  assert.match(compose, /ROMAAI_VISION_URL: \$\{ROMAAI_VISION_URL:-http:\/\/vision:8092\}/)
   assert.match(compose, /vision\.Dockerfile/)
 })
 

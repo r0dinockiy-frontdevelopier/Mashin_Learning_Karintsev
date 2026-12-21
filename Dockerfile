@@ -14,7 +14,7 @@ COPY docker/requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt && useradd --uid 10001 --create-home romaai && mkdir /data && chown romaai:romaai /data
 COPY --from=frontend /app/dist-web ./dist-web
 COPY scripts/pet_matching ./scripts/pet_matching
-COPY scripts/pet_web_server.py ./scripts/pet_web_server.py
+COPY scripts/pet_web_server.py scripts/docker_rag.py ./scripts/
 COPY LICENSE ./LICENSE
 COPY . /project
 RUN chown -R romaai:romaai /project

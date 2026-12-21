@@ -127,26 +127,34 @@
     }
   }
 
-  function speak(answer: string) {
-    const utterance = new SpeechSynthesisUtterance(answer)
-    utterance.lang = 'ru-RU'
-    utterance.onstart = () => {
-      phase = 'speaking'
-      message = 'Отвечаю голосом…'
-      startOutputPulse()
-    }
-    utterance.onerror = () => {
-      phase = 'error'
-      message = 'Ответ получен, но браузер не смог включить озвучивание.'
-      stopMeter()
-    }
-    utterance.onend = () => {
+  let playback: AudioContext | null = null
+  let disposed = false
+
+  async function speak(answer: string) {
+    if (disposed || !playback) return
+    const context = playback
+    message = 'Готовлю озвучку…'
+    const response = await fetch('/api/speak', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: answer })
+    })
+    const payload = await response.json()
+    if (!response.ok) throw new Error(payload.error ?? 'Не удалось подготовить звук.')
+    const bytes = Uint8Array.from(atob(payload.audioBase64), c => c.charCodeAt(0))
+    const source = context.createBufferSource()
+    source.buffer = await context.decodeAudioData(bytes.buffer)
+    if (disposed) return
+    source.connect(context.destination)
+    source.onended = () => {
       phase = 'ready'
       message = 'Готово. Нажмите круг, чтобы продолжить разговор.'
       stopMeter()
     }
-    speechSynthesis.cancel()
-    speechSynthesis.speak(utterance)
+    source.start()
+    phase = 'speaking'
+    message = 'Отвечаю голосом…'
+    startOutputPulse()
   }
 
   async function ask(text: string) {
@@ -156,12 +164,12 @@
       const response = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages: [{ role: 'user', content: text }] })
+        body: JSON.stringify({ voice: true, messages: [{ role: 'user', content: text }] })
       })
       const payload = await response.json().catch(() => ({}))
       if (!response.ok) throw new Error(payload.error ?? 'Чат с локальной моделью недоступен.')
       if (!payload.answer) throw new Error('Модель вернула пустой ответ.')
-      speak(payload.answer)
+      await speak(payload.answer)
     } catch (error) {
       phase = 'error'
       message = error instanceof Error ? error.message : 'Не удалось получить ответ модели.'
@@ -173,13 +181,13 @@
     phase = 'thinking'
     message = 'Распознаю запись на русском…'
     try {
-      const wav = await normaliseAudio(audio)
+      const wav = await normaliseAudio(audio).catch(() => audio)
       const response = await fetch('/api/transcribe', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           filename: 'voice.wav',
-          mimeType: 'audio/wav',
+          mimeType: wav.type,
           dataBase64: arrayBufferToBase64(await wav.arrayBuffer())
         })
       })
@@ -207,7 +215,16 @@
     }
     if (phase === 'thinking' || phase === 'speaking') return
     try {
+      phase = 'thinking'
+      message = 'Подключаю микрофон…'
+      playback ??= new AudioContext()
+      await playback.resume()
       const media = await navigator.mediaDevices.getUserMedia({ audio: true })
+      if (disposed) {
+        media.getTracks().forEach(track => track.stop())
+        return
+      }
+      stream = media
       const mimeType = recorderMimeType()
       recorder = mimeType ? new MediaRecorder(media, { mimeType }) : new MediaRecorder(media)
       chunks = []
@@ -235,6 +252,7 @@
       message = 'Слушаю… нажмите круг ещё раз, когда закончите вопрос.'
       startMeter(media)
     } catch (error) {
+      stopMeter()
       phase = 'error'
       message = error instanceof DOMException && error.name === 'NotAllowedError'
         ? 'Разрешите доступ к микрофону для этой страницы.'
@@ -243,8 +261,10 @@
   }
 
   onDestroy(() => {
-    speechSynthesis.cancel()
-    recorder?.stop()
+    disposed = true
+    void playback?.close()
+    if (recorder) recorder.onstop = null
+    if (recorder?.state === 'recording') recorder.stop()
     stopMeter()
   })
 </script>
@@ -253,13 +273,13 @@
   <header>
     <span class="eyebrow">ROMAAI · ЛАБОРАТОРНАЯ РАБОТА</span>
     <h1>Voice</h1>
-    <p>Голосовой чат без текстового поля: запись отправляется в локальное русское распознавание, ответ озвучивается браузером.</p>
+    <p>Голосовой чат без текстового поля: запись отправляется в локальное русское распознавание, ответ озвучивает Piper.</p>
   </header>
   <button class:active={phase === 'listening' || phase === 'speaking'} class="voice-orb" aria-label="Начать или остановить голосовой разговор" onclick={startConversation}>
     <span style={`transform: scale(${1 + level * 0.32})`}></span>
   </button>
   <p class="status" aria-live="polite">{message}</p>
-  <p class="hint">{supported ? 'Русский язык · запись MediaRecorder · локальный Whisper · SpeechSynthesis' : 'Нужен доступ браузера к микрофону'}</p>
+  <p class="hint">{supported ? 'Русский язык · запись MediaRecorder · Whisper · Piper' : 'Нужен доступ браузера к микрофону'}</p>
 </section>
 
 <style>

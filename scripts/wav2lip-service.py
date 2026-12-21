@@ -51,6 +51,8 @@ def ready() -> bool:
 
 def ffmpeg_directory(work_dir: Path) -> Path:
     """Give upstream Wav2Lip the exact `ffmpeg.exe` name it invokes on Windows."""
+    if os.name != "nt":
+        return Path(shutil.which("ffmpeg") or "/usr/bin/ffmpeg").parent
     alias = FFMPEG_DIR / "ffmpeg.exe"
     if alias.is_file():
         return FFMPEG_DIR
@@ -99,6 +101,8 @@ def run_inference(
         "--fps",
         "25",
         "--nosmooth",
+        "--wav2lip_batch_size",
+        "8",
     ]
     with subprocess.Popen(
         command,

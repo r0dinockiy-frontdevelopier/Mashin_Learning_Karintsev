@@ -1,4 +1,15 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte'
+
+  let audioUrl = $state('')
+  let disposed = false
+  onDestroy(() => {
+    disposed = true
+    if (recorder) recorder.onstop = null
+    stream?.getTracks().forEach(track => track.stop())
+    for (const url of [imageUrl, outputUrl, audioUrl]) if (url) URL.revokeObjectURL(url)
+  })
+
   let imageInput: HTMLInputElement
   let image = $state<File | null>(null)
   let imageUrl = $state('')
@@ -24,11 +35,17 @@
     if (recording) { recorder?.stop(); return }
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      if (disposed) {
+        stream.getTracks().forEach(track => track.stop())
+        return
+      }
       chunks = []
       recorder = new MediaRecorder(stream)
       recorder.ondataavailable = (event) => event.data.size && chunks.push(event.data)
       recorder.onstop = () => {
         audio = new Blob(chunks, { type: recorder?.mimeType || 'audio/webm' })
+        if (audioUrl) URL.revokeObjectURL(audioUrl)
+        audioUrl = URL.createObjectURL(audio)
         stream?.getTracks().forEach((track) => track.stop())
         stream = null
         recording = false
@@ -37,7 +54,7 @@
       recorder.start()
       recording = true
       message = 'Запись идёт… нажмите кнопку ещё раз, чтобы остановить.'
-    } catch { message = 'Не удалось получить доступ к микрофону.' }
+    } catch { stream?.getTracks().forEach(track => track.stop()); message = 'Не удалось получить доступ к микрофону.' }
   }
 
   async function generate() {
@@ -55,7 +72,7 @@
       }
       const response = await fetch('/api/video', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ filename: image.name, mimeType: image.type, imageBase64: btoa(imageBinary), audioBase64, text })
+        body: JSON.stringify({ filename: image.name, mimeType: image.type, imageBase64: btoa(imageBinary), audioBase64, audioType: audio?.type, text: audio ? '': text })
       })
       const payload = await response.json().catch(() => ({}))
       if (!response.ok) throw new Error(payload.error ?? 'Локальный Video-сервис недоступен.')
@@ -79,9 +96,9 @@
     </section>
     <section class="card controls">
       <label for="video-text">Текст для озвучки (обязательно, если без записи)</label><textarea id="video-text" bind:value={text} maxlength="300" placeholder="Например: Добрый день!"></textarea>
-      <button class:recording onclick={record}>{recording ? 'Остановить запись' : 'Записать голос'}</button>
-      <button disabled={!image || (!audio && !text.trim()) || busy} onclick={generate}>{busy ? 'Генерирую…' : 'Создать Video'}</button>
-      {#if audio}<audio controls src={URL.createObjectURL(audio)}></audio>{/if}
+      <button disabled={busy} class:recording onclick={record}>{recording ? 'Остановить запись' : 'Записать голос'}</button>
+      <button disabled={!image || (!audio && !text.trim()) || busy || recording} onclick={generate}>{busy ? 'Генерирую…' : 'Создать Video'}</button>
+      {#if audio}<audio controls src={audioUrl}></audio><button disabled={busy || recording} onclick={() => { audio = null; URL.revokeObjectURL(audioUrl); audioUrl = '' }}>Удалить запись</button>{/if}
     </section>
   </div>
   {#if outputUrl}<section class="output"><h2>Готовый ролик</h2><video controls src={outputUrl}><track kind="captions" /></video></section>{/if}

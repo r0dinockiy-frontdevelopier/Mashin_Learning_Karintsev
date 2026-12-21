@@ -17,13 +17,14 @@ ROOT = Path(__file__).resolve().parents[1]
 CATALOGS = Path(os.environ.get('ROMAAI_CATALOG_DIR', str(ROOT)))
 LIMIT = 24 * 1024 * 1024
 ACTIONS = {'status', 'demo', 'import', 'match', 'export'}
-CHAT_BASE_URL = os.environ.get('ROMAAI_CHAT_URL', 'http://host.docker.internal:8080').rstrip('/')
-VISION_BASE_URL = os.environ.get('ROMAAI_VISION_URL', 'http://host.docker.internal:8092').rstrip('/')
-VIDEO_BASE_URL = os.environ.get('ROMAAI_VIDEO_URL', 'http://host.docker.internal:8094').rstrip('/')
-VOICE_BASE_URL = os.environ.get('ROMAAI_VOICE_URL', 'http://host.docker.internal:8093').rstrip('/')
-TTS_BASE_URL = os.environ.get('ROMAAI_TTS_URL', 'http://host.docker.internal:8091').rstrip('/')
+CHAT_BASE_URL = os.environ.get('ROMAAI_CHAT_URL', 'http://127.0.0.1:8080').rstrip('/')
+VISION_BASE_URL = os.environ.get('ROMAAI_VISION_URL', 'http://127.0.0.1:8092').rstrip('/')
+VIDEO_BASE_URL = os.environ.get('ROMAAI_VIDEO_URL', 'http://127.0.0.1:8094').rstrip('/')
+VOICE_BASE_URL = os.environ.get('ROMAAI_VOICE_URL', 'http://127.0.0.1:8093').rstrip('/')
+TTS_BASE_URL = os.environ.get('ROMAAI_TTS_URL', 'http://127.0.0.1:8091').rstrip('/')
 PROXY_TIMEOUT = int(os.environ.get('ROMAAI_PROXY_TIMEOUT', '45'))
 chat_token = None
+knowledge = None
 
 
 def proxy_json(url, payload):
@@ -33,22 +34,28 @@ def proxy_json(url, payload):
         return json.loads(response.read().decode('utf-8'))
 
 
-def proxy_chat(payload):
+def chat_headers():
     global chat_token
     if not chat_token:
         session = proxy_json(f'{CHAT_BASE_URL}/api/v1/auths/signin', {'email': 'admin@localhost', 'password': 'admin'})
         chat_token = session.get('token') if isinstance(session, dict) else None
+    if not chat_token:
+        raise RuntimeError('Open WebUI signin failed')
+    return {'Content-Type': 'application/json', 'Authorization': f'Bearer {chat_token}'}
+
+
+def proxy_chat(payload, retry=True):
+    global chat_token
+    headers = chat_headers()
     raw = json.dumps(payload, ensure_ascii=False).encode('utf-8')
-    headers = {'Content-Type': 'application/json'}
-    if chat_token:
-        headers['Authorization'] = f'Bearer {chat_token}'
     request = urllib.request.Request(f'{CHAT_BASE_URL}/api/chat/completions', data=raw, headers=headers, method='POST')
     try:
         with urllib.request.urlopen(request, timeout=PROXY_TIMEOUT) as response:
             return json.loads(response.read().decode('utf-8'))
     except urllib.error.HTTPError as error:
-        if error.code == 401:
+        if error.code == 401 and retry:
             chat_token = None
+            return proxy_chat(payload, False)
         raise
 
 
@@ -96,41 +103,28 @@ def proxy_audio(url, payload):
 
 
 def proxy_transcription(payload, filename, mime_type):
-    global chat_token
-    if not chat_token:
-        session = proxy_json(f'{CHAT_BASE_URL}/api/v1/auths/signin', {'email': 'admin@localhost', 'password': 'admin'})
-        chat_token = session.get('token') if isinstance(session, dict) else None
-    boundary, body = multipart([
-        ('file', payload, mime_type, filename),
-        ('language', 'ru', None, None),
-    ])
-    headers = {'Content-Type': f'multipart/form-data; boundary={boundary}'}
-    if chat_token:
-        headers['Authorization'] = f'Bearer {chat_token}'
-    request = urllib.request.Request(
-        f'{CHAT_BASE_URL}/api/v1/audio/transcriptions', data=body, headers=headers, method='POST'
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=max(PROXY_TIMEOUT, 120)) as response:
-            value = json.loads(response.read().decode('utf-8'))
-    except urllib.error.HTTPError as error:
-        if error.code == 401:
-            chat_token = None
-        raise
+    value = proxy_multipart(f'{VOICE_BASE_URL}/transcribe', [('file', payload, mime_type, filename)])
     text = value.get('text') if isinstance(value, dict) else None
     if not isinstance(text, str) or not text.strip():
         raise ValueError('Сервис распознавания вернул пустой текст.')
     return {'text': text.strip()}
 
 
-def proxy_error(error):
+def proxy_error(error, route):
+    service = {'/api/transcribe': 'Whisper', '/api/speak': 'Piper', '/api/chat': 'Chat / RAG',
+               '/api/vision': 'YOLO', '/api/video': 'Video'}.get(route, 'RomaAI')
+    print(f'{service}: {type(error).__name__}', file=sys.stderr, flush=True)
+    if isinstance(error, TimeoutError):
+        return f'{service} не ответил вовремя. Попробуйте ещё раз.'
     if isinstance(error, urllib.error.HTTPError):
         try:
             detail = json.loads(error.read().decode('utf-8')).get('detail')
         except Exception:
             detail = None
-        return detail or f'Локальный сервис вернул HTTP {error.code}.'
-    return 'Локальный сервис недоступен. Запустите desktop-модули RomaAI или задайте URL в compose.'
+        if isinstance(detail, str) and service not in ('Chat / RAG', 'RomaAI'):
+            return detail[:250]
+        return f'{service} вернул HTTP {error.code}. Проверьте журнал Docker.'
+    return f'Нет соединения с {service}. Проверьте состояние контейнеров Docker.'
 
 
 def run_worker(request):
@@ -204,13 +198,16 @@ def make_server(host, port, static_dir, data_dir):
                         'stream': False,
                     }
                     try:
+                        sources = []
+                        if knowledge:
+                            model_request, sources = knowledge.prepare(model_request['messages'], request.get('voice'))
                         upstream = proxy_chat(model_request)
                         answer = upstream.get('choices', [{}])[0].get('message', {}).get('content', '')
                         if not answer:
                             raise ValueError('Модель не вернула текст ответа.')
-                        value = {'answer': answer}
+                        value = {'answer': answer, 'sources': sources}
                     except Exception as error:
-                        self.json_response({'error': proxy_error(error)}, 503)
+                        self.json_response({'error': proxy_error(error, self.path)}, 503)
                         return
                 elif self.path == '/api/vision':
                     payload = base64.b64decode(request.get('dataBase64', ''), validate=True)
@@ -222,7 +219,7 @@ def make_server(host, port, static_dir, data_dir):
                             [('image', payload, mime_type, filename)],
                         )
                     except Exception as error:
-                        self.json_response({'error': proxy_error(error)}, 503)
+                        self.json_response({'error': proxy_error(error, self.path)}, 503)
                         return
                 elif self.path == '/api/transcribe':
                     payload = base64.b64decode(request.get('dataBase64', ''), validate=True)
@@ -233,7 +230,14 @@ def make_server(host, port, static_dir, data_dir):
                     try:
                         value = proxy_transcription(payload, filename, mime_type)
                     except Exception as error:
-                        self.json_response({'error': proxy_error(error)}, 503)
+                        self.json_response({'error': proxy_error(error, self.path)}, 503)
+                        return
+                elif self.path == '/api/speak':
+                    try:
+                        audio = proxy_audio(f'{TTS_BASE_URL}/speak', {'text': request.get('text', '')})
+                        value = {'audioBase64': base64.b64encode(audio).decode('ascii')}
+                    except Exception as error:
+                        self.json_response({'error': proxy_error(error, self.path)}, 503)
                         return
                 elif self.path == '/api/video':
                     image = base64.b64decode(request.get('imageBase64', ''), validate=True)
@@ -247,21 +251,21 @@ def make_server(host, port, static_dir, data_dir):
                         try:
                             audio = proxy_audio(f'{TTS_BASE_URL}/speak', {'text': text})
                         except Exception as error:
-                            self.json_response({'error': proxy_error(error)}, 503)
+                            self.json_response({'error': proxy_error(error, self.path)}, 503)
                             return
                     try:
                         value = proxy_multipart(
                             f'{VIDEO_BASE_URL}/generate',
                             [
                                 ('image', image, request.get('mimeType') or 'image/jpeg', filename),
-                                ('audio', audio, 'audio/wav', 'speech.wav'),
+                                ('audio', audio, request.get('audioType') or 'audio/wav', 'speech.wav'),
                                 ('text', text, None, None),
                             ],
                             accept_json=False,
                             timeout=max(PROXY_TIMEOUT, 300),
                         )
                     except Exception as error:
-                        self.json_response({'error': proxy_error(error)}, 503)
+                        self.json_response({'error': proxy_error(error, self.path)}, 503)
                         return
                 elif self.path != '/api/pet':
                     self.json_response({'error': 'Маршрут не найден.'}, 404)
@@ -304,6 +308,13 @@ def make_server(host, port, static_dir, data_dir):
 
 
 if __name__ == '__main__':
+    if os.environ.get('ROMAAI_RAG_DB'):
+        from docker_rag import CHAT_MODEL, Knowledge
+        models = urllib.request.Request(f'{CHAT_BASE_URL}/api/models', headers=chat_headers())
+        with urllib.request.urlopen(models, timeout=PROXY_TIMEOUT) as response:
+            if CHAT_MODEL not in {m['id'] for m in json.load(response)['data']}:
+                raise RuntimeError(f'Open WebUI does not see {CHAT_MODEL}')
+        knowledge = Knowledge(CATALOGS / 'knowledge', proxy_json)
     server = make_server('0.0.0.0', int(os.environ.get('PORT', '8080')),
                          ROOT / 'dist-web', os.environ.get('ROMAAI_DATA_DIR', '/data'))
     print(f'RomaAI: http://0.0.0.0:{server.server_port}', flush=True)

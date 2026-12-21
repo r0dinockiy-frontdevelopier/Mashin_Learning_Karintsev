@@ -1,8 +1,28 @@
-# RomaAI — сопоставление зоотоваров
+# RomaAI — лабораторные работы и сопоставление зоотоваров
 
-Standalone-приложение курсовой работы: оно принимает два каталога товаров, находит вероятные соответствия, показывает причины решения и оставляет неоднозначные пары человеку.
+В одном окне доступны Chat с поиском по документам, голосовой диалог, распознавание объектов на фото, создание ролика по портрету и сопоставление каталогов Ozon и Wildberries.
 
-В репозитории также сохранена desktop-часть RomaAI для проверки лабораторных работ. Границы исходной платформы, лабораторных дополнений и курсового модуля описаны в разделе [«Карта проекта»](#карта-проекта).
+## Запуск одной командой без клонирования
+
+Включите Linux-контейнеры в Docker Desktop и выполните в PowerShell
+
+```powershell
+curl.exe -fsSL https://raw.githubusercontent.com/r0dinockiy-frontdevelopier/Mashin_Learning_Karintsev/main/docker/compose.registry.yaml | docker compose -p romaai -f - up -d --wait
+```
+
+В Linux и macOS замените `curl.exe` на `curl`. Нужны Docker с Compose v2 и доступ в интернет для получения образов и моделей. Для запуска на CPU рекомендуется выделить Docker 12–16 ГБ оперативной памяти и оставить 30 ГБ на диске. Первая загрузка занимает несколько гигабайт. Дождитесь завершения команды и откройте **[http://localhost:8095](http://localhost:8095)**.
+
+Команда запускает один проект Compose из пяти контейнеров. На компьютере не требуется устанавливать Git, Python, Node.js, Ollama или Electron. Браузер обращается только к порту 8095. Для записи голоса разрешите доступ к микрофону на localhost.
+
+| Контейнер | Что выполняет |
+| --- | --- |
+| `romaai` | Веб-интерфейс, обработка запросов, поиск по документам, сопоставление каталогов и экспорт CSV |
+| `openwebui` | Запросы к языковой модели из Chat и Voice |
+| `ollama` | Генерация ответа с Qwen2.5 3B и расчёт векторов с Qwen3 Embedding 4B |
+| `postgres` | PostgreSQL с pgvector для семантического поиска |
+| `vision` | Обработка фото с YOLO11n, речи с Whisper и Piper, видео с Wav2Lip |
+
+[Проверка вкладок и устранение ошибок](docs/docker.md) · [Карта проекта](#карта-проекта)
 
 ![Рабочее пространство RomaAI](docs/assets/products-workspace.png)
 
@@ -17,52 +37,6 @@ Standalone-приложение курсовой работы: оно прини
 - учебный сценарий с синтетическими каталогами Ozon и Wildberries.
 
 Сами учебные каталоги находятся в корне проекта: [ozon-synthetic.csv](ozon-synthetic.csv) и [wb-synthetic.csv](wb-synthetic.csv). Служебные эталоны, манифест и результаты оценки хранятся в `scripts/pet_matching/assets/marketplaces/`.
-
-## Быстрый запуск
-
-Нужен Docker Desktop с Linux-контейнерами:
-
-```powershell
-docker compose up -d --build --remove-orphans --wait
-```
-
-Это единственная обязательная команда: Compose сам соберёт `romaai`, запустит Open WebUI, PostgreSQL и Ollama, а контейнер `ollama` автоматически загрузит модели Qwen при первом запуске. После завершения откройте в браузере [http://localhost:8095](http://localhost:8095).
-
-Подробный сценарий показа и перенос готового образа описаны в [docs/docker.md](docs/docker.md).
-
-### Запуск без скачивания репозитория
-
-Не нужно клонировать проект или устанавливать Node.js/Python. При наличии только Docker Desktop выполните в PowerShell одну команду — она скачает Compose-конфигурацию и готовый образ RomaAI из GitHub:
-
-```powershell
-(Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/r0dinockiy-frontdevelopier/Mashin_Learning_Karintsev/9ffd56c/docker/compose.registry.yaml).Content | docker compose -f - up -d --remove-orphans --wait
-```
-
-Затем откройте [http://localhost:8095](http://localhost:8095). Исходный код на компьютер при этом не загружается. Образ публикуется автоматически из ветки `main` через GitHub Actions.
-
-## Общий Docker-стенд: лабораторные и курсовая
-
-Из корня проекта запустите все сервисы одной командой:
-
-```powershell
-docker compose up -d --build --remove-orphans --wait
-```
-
-После запуска откройте [http://localhost:8095](http://localhost:8095). Отдельно выполнять `ollama pull`, `npm ci` или запускать Electron для Docker-версии не требуется: модели загружаются внутри контейнера `ollama`, а интерфейс открывается в браузере.
-
-Основной сценарий показа — единый интерфейс RomaAI на `http://localhost:8095`: в одной вкладке браузера доступны Chat, Voice, Foto, Video и «Зоотовары». Веб-вкладки используют same-origin API-прокси контейнера, поэтому навигация и формы не открывают отдельные окна. Для RAG скрипт подготовки использует `ROMAWEBUI_OLLAMA_PROBE_URL`: из Windows Ollama доступен через localhost, а внутри Open WebUI — по адресу `http://ollama:11434`.
-
-| Сервис | Назначение | Порт на компьютере |
-| --- | --- | ---: |
-| `romaai` | единый браузерный интерфейс всех лабораторных и курсового сопоставления; API-прокси | 8095 |
-| `openwebui` | backend чата и RAG для лабораторных | 8080 |
-| `ollama` | Qwen 2.5 и Qwen3-эмбеддинги | 11434 |
-| `vision` | изолированный YOLO11n-сервис для вкладки Foto | внутренний 8092 |
-| `postgres` | PostgreSQL с расширением pgvector для RAG | 55432 |
-
-Foto в Docker-профиле работает через отдельный контейнер `vision` с YOLO11n. Voice и Video используют локальные Piper/F5-TTS, Whisper и Wav2Lip по адресам `ROMAAI_TTS_URL`, `ROMAAI_VOICE_URL` и `ROMAAI_VIDEO_URL`; на Windows эти сервисы запускает desktop-компаньон по запросу. Поэтому порт `8095` остаётся единым входом, а тяжёлый YOLO-образ хранит модель в отдельном Docker-томе.
-
-Если Docker сообщает, что занят порт `11434`, `55432` или `8080`, сначала посмотрите владельца: `docker ps --format "table {{.Names}}\\t{{.Ports}}"`. Остановите только старый стенд этого проекта, затем повторите `docker compose up -d --build --remove-orphans --wait`; том `ollama-data` сохраняет уже загруженные модели.
 
 ## Desktop для лабораторных
 
@@ -84,7 +58,7 @@ docs/presentation/           презентация и демонстрацио�
 
 ## Карта проекта
 
-В репозитории есть две связанные части: desktop-приложение для лабораторных работ и Docker-стенд с backend-сервисами и курсовым модулем. Desktop-код сохранён специально для проверки лабораторных № 1–4; compose запускает Open WebUI, Ollama, pgvector и курсовой web-модуль, а исходный проект дополнительно доступен в `/project`.
+Веб-версия запускается в Docker. Настольная версия использует Electron. Веб-интерфейс расположен в `web/`, поиск по документам реализован в `scripts/docker_rag.py`, мультимедийный сервер находится в `docker/media.py`.
 
 ### База desktop-приложения Open WebUI
 

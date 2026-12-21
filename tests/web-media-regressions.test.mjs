@@ -27,7 +27,10 @@ test('container proxy exposes transcription and keeps base64 available to every 
   const server = await read('../scripts/pet_web_server.py')
 
   assert.match(server, /'\/api\/transcribe'/)
-  assert.match(server, /audio\/transcriptions/)
+  assert.match(server, /VOICE_BASE_URL.*\/transcribe/)
+  assert.match(server, /\/api\/speak/)
+  assert.doesNotMatch(server, /host\.docker\.internal|Запустите desktop/)
+  assert.match(await read('../web/src/components/WebVoiceWorkspace.svelte'), /\/api\/speak/)
   assert.match(server, /timeout=max\(PROXY_TIMEOUT, 300\)/)
   assert.doesNotMatch(server, /elif action == 'demo':\s*import base64/)
 })

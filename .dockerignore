@@ -1,5 +1,7 @@
 **
 !LICENSE
+!knowledge/
+!knowledge/**
 !vite.web.config.mjs
 !web/
 !web/**

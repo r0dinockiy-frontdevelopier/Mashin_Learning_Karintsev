@@ -16,9 +16,10 @@
   ]
 
   let activeWorkspace = $state<Workspace>('products')
+  let chatError = $state('')
   let chatPrompt = $state('')
   let chatBusy = $state(false)
-  let chatMessages = $state<Array<{ role: 'user' | 'assistant'; content: string }>>([])
+  let chatMessages = $state<Array<{ role: 'user' | 'assistant'; content: string; sources?: string[] }>>([])
 
   const activeItem = () => navItems.find((item) => item.id === activeWorkspace) ?? navItems[4]
 
@@ -28,6 +29,7 @@
     chatMessages = [...chatMessages, { role: 'user', content: prompt }]
     chatPrompt = ''
     chatBusy = true
+    chatError = ''
     try {
       const response = await fetch('/api/chat', {
         method: 'POST',
@@ -36,9 +38,11 @@
       })
       const payload = await response.json().catch(() => ({}))
       if (!response.ok) throw new Error(payload.error ?? 'Локальная модель Chat недоступна.')
-      chatMessages = [...chatMessages, { role: 'assistant', content: payload.answer }]
+      chatMessages = [...chatMessages, { role: 'assistant', content: payload.answer, sources: payload.sources }]
     } catch (error) {
-      chatMessages = [...chatMessages, { role: 'assistant', content: error instanceof Error ? error.message : 'Не удалось получить ответ.' }]
+      chatMessages = chatMessages.slice(0, -1)
+      if (!chatPrompt) chatPrompt = prompt
+      chatError = error instanceof Error ? error.message : 'Не удалось получить ответ.'
     } finally { chatBusy = false }
   }
 </script>
@@ -73,12 +77,15 @@
             <h1>Chat</h1>
             <p>{activeItem().description}</p>
           </div>
-          <span class="service-badge">единый порт 8095</span>
+          <span class="service-badge">порт {location.port}</span>
         </div>
         <div class="chat-card">
           <div class="messages" aria-live="polite">
             {#if chatMessages.length === 0}<p class="empty-chat">Задайте вопрос — ответ вернётся в этой же вкладке.</p>{/if}
-            {#each chatMessages as message}<article class:assistant={message.role === 'assistant'}><b>{message.role === 'assistant' ? 'Qwen' : 'Вы'}</b><span>{message.content}</span></article>{/each}
+            {#each chatMessages as message}<article class:assistant={message.role === 'assistant'}><b>{message.role === 'assistant' ? 'Qwen' : 'Вы'}</b><span>{message.content}</span>
+              {#if message.sources?.length}<small>Поиск по базе знаний · {message.sources.join(', ')}</small>{/if}
+            </article>{/each}
+            {#if chatError}<p role="alert">{chatError}</p>{/if}
           </div>
           <form onsubmit={(event) => { event.preventDefault(); void sendChat() }}>
             <input bind:value={chatPrompt} placeholder="Введите вопрос…" aria-label="Сообщение для Chat" />
@@ -97,7 +104,8 @@
         <div class="settings-card">
           <span class="eyebrow">ROMAAI</span>
           <h1>Settings</h1>
-          <p>Локальные лабораторные сервисы подключаются через Docker и desktop-компаньон.</p>
+          <p>Все сервисы подключены через Docker. Для Voice и записи в Video разрешите браузеру доступ к микрофону.</p>
+          <p>Chat и Voice используют Qwen и поиск по базе знаний. Для распознавания речи используется Whisper, для озвучки — Piper. Foto работает с YOLO11n, Video — с Wav2Lip.</p>
         </div>
       </section>
     {/if}
