@@ -60,7 +60,9 @@ def verify(page, folder):
     with page.expect_response(URL + '/api/speak', timeout=420000) as speech:
         with page.expect_response(URL + '/api/chat', timeout=380000) as chat:
             transcript = call('transcribe', orb.click)
-            assert 'казан' in transcript['text'].lower(), transcript
+            recognized = transcript['text'].lower()
+            if 'казан' not in recognized or 'город' not in recognized:
+                errors.append(f'Unexpected transcription: {transcript}')
         assert chat.value.ok and chat.value.json()['answer'], chat.value.status
     assert speech.value.ok and len(speech.value.json()['audioBase64']) > 5000
     page.get_by_text('Готово. Нажмите круг', exact=False).wait_for(timeout=180000)
@@ -100,8 +102,8 @@ def verify(page, folder):
     button('Settings').click()
     page.get_by_role('heading', name='Settings').wait_for()
     page.get_by_text('Все сервисы подключены', exact=False).wait_for()
+    print('::notice::Settings: visible', flush=True)
     assert not errors, errors
-    print('::notice::Settings: visible, no uncaught page errors', flush=True)
 
 
 if __name__ == '__main__':

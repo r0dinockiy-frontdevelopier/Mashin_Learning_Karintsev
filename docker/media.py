@@ -90,7 +90,10 @@ def normalize(payload, limit, pad=False):
 @app.post('/transcribe')
 def transcribe(file: UploadFile = File(...)):
     audio = normalize(file.file.read(), 60)
-    segments, _ = app.state.whisper.transcribe(audio, language='ru', beam_size=3, vad_filter=True)
+    segments, _ = app.state.whisper.transcribe(
+        audio, language='ru', beam_size=5, vad_filter=True,
+        initial_prompt='Казань, Татарстан, КНИТУ, Удмуртия, Ижевск.',
+    )
     text = ' '.join(s.text.strip() for s in segments).strip()
     if not text:
         raise HTTPException(422, 'Речь не слышна. Проверьте микрофон и повторите вопрос.')
