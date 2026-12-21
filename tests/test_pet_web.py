@@ -4,6 +4,7 @@ import json
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -37,6 +38,12 @@ class WebTests(unittest.TestCase):
         data = json.dumps(body).encode() if body is not None else None
         with urlopen(Request(self.url + route, data=data, headers=headers), timeout=80) as r:
             return json.load(r)
+
+    def test_speak_route_passes_audio_to_browser(self):
+        with patch('pet_web_server.proxy_audio', return_value=b'RIFF-audio') as synthesize:
+            result = self.call({'text': 'Добрый день'}, '/api/speak')
+            self.assertEqual(base64.b64decode(result['audioBase64']), b'RIFF-audio')
+            self.assertEqual(synthesize.call_args.args[1], {'text': 'Добрый день'})
 
     def test_demo_match_export_and_saved_decision(self):
         self.assertTrue(self.call(route='/health')['ready'])

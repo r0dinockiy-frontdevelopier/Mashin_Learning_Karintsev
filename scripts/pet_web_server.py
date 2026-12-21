@@ -172,7 +172,7 @@ def make_server(host, port, static_dir, data_dir):
                 super().do_GET()
 
         def do_POST(self):
-            if self.path not in {'/api/pet', '/api/chat', '/api/vision', '/api/video', '/api/transcribe'}:
+            if self.path not in {'/api/pet', '/api/chat', '/api/vision', '/api/video', '/api/transcribe', '/api/speak'}:
                 self.json_response({'error': 'Маршрут не найден.'}, 404)
                 return
             origin = self.headers.get('Origin')
